@@ -1,0 +1,56 @@
+{
+  "name": "chatmap",
+  "version": "0.1.0",
+  "private": false,
+  "license": "MIT",
+  "description": "Open-source multi-streamer interactive viewer map with flat colorizable SVG map, approval queue, physical wall-map pin checklist, OBS overlay, and custom domain support.",
+  "homepage": "https://github.com/mrpoundsign/ChatMap#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mrpoundsign/ChatMap.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mrpoundsign/ChatMap/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"node --watch --import tsx src/server/node-entry.ts\" \"vite\"",
+    "dev:cf": "wrangler dev",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "node dist/server/server/node-entry.js",
+    "db:migrate:local": "wrangler d1 migrations apply chatmap --local",
+    "seed": "tsx scripts/seed.ts",
+    "seed:random": "tsx scripts/seed-random.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.2",
+    "d3-geo": "^3.1.1",
+    "hono": "^4.7.10",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "topojson-client": "^3.1.0",
+    "us-atlas": "^3.0.1",
+    "world-atlas": "^2.0.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250503.0",
+    "@types/d3-geo": "^3.1.0",
+    "@types/node": "^22.15.3",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/topojson-client": "^3.1.5",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3",
+    "wrangler": "^4.14.1"
+  }
+}

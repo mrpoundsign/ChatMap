@@ -1,0 +1,17 @@
+services:
+  chatmap:
+    build:
+      context: .
+      dockerfile: Containerfile
+    ports:
+      - "8104:8104"
+    volumes:
+      - ./data:/data
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8104"
+      CHATMAP_DB_PATH: "/data/chatmap.db"
+      DEV_AUTH: "false"
+    restart: unless-stopped

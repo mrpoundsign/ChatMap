@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chatmap",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "chatmap",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_BASE_URL": "https://your-chatmap-domain.example.com",
+    "CNAME_TARGET": "maps.your-chatmap-domain.example.com",
+    "CF_FALLBACK_ORIGIN": "fallback.your-chatmap-domain.example.com"
+  }
+  // Configure secrets via `wrangler secret put`:
+  //   SESSION_SECRET
+  //   TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET
+  //   YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET
+  //   TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET
+  // Optional Cloudflare for SaaS Custom Hostnames:
+  //   CF_ZONE_ID / CF_API_TOKEN
+}

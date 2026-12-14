@@ -1,0 +1,39 @@
+[Unit]
+Description=ChatMap Multi-Streamer Viewer Map
+After=network-online.target
+
+[Container]
+Image=localhost/chatmap:latest
+ContainerName=chatmap
+AutoUpdate=local
+Network=host
+
+Volume=/home/mrpou/chatmap/data:/data:Z
+
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8104
+Environment=CHATMAP_DB_PATH=/data/chatmap.db
+Environment=APP_BASE_URL=https://chatmap.mrpoundsign.com
+Environment=CNAME_TARGET=chatmap.mrpoundsign.com
+Environment=DEV_AUTH=false
+Environment=TRUST_PROXY=true
+Environment=TWITCH_CLIENT_ID_FILE=/run/secrets/chatmap_twitch_client_id
+Environment=TWITCH_CLIENT_SECRET_FILE=/run/secrets/chatmap_twitch_client_secret
+Environment=SESSION_SECRET_FILE=/run/secrets/chatmap_session_secret
+# Optional YouTube & TikTok OAuth secrets:
+# Environment=YOUTUBE_CLIENT_ID_FILE=/run/secrets/chatmap_youtube_client_id
+# Environment=YOUTUBE_CLIENT_SECRET_FILE=/run/secrets/chatmap_youtube_client_secret
+# Environment=TIKTOK_CLIENT_KEY_FILE=/run/secrets/chatmap_tiktok_client_key
+# Environment=TIKTOK_CLIENT_SECRET_FILE=/run/secrets/chatmap_tiktok_client_secret
+
+Secret=chatmap_twitch_client_id
+Secret=chatmap_twitch_client_secret
+Secret=chatmap_session_secret
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
