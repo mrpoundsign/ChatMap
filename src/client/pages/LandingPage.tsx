@@ -7,6 +7,7 @@ const PROVIDER_LABELS: Record<AuthProvider, string> = {
   twitch: 'Twitch',
   youtube: 'YouTube',
   tiktok: 'TikTok',
+  kick: 'Kick',
 };
 
 interface LandingPageProps {
@@ -90,7 +91,7 @@ export function LandingPage({
               See where chat tunes in from — on stream and on your wall map
             </h2>
             <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              Viewers from Twitch, YouTube, and TikTok submit their city, county, state, or
+              Viewers from Twitch, YouTube, TikTok, and Kick submit their city, county, state, or
               country. Mods approve pins in one click, your flat SVG map updates in OBS, and
               streamers can link multiple streaming accounts to one shared map.
             </p>
@@ -110,6 +111,11 @@ export function LandingPage({
             {auth?.configuredProviders.tiktok && (
               <a className="btn btn-primary" href="/api/auth/tiktok">
                 Sign in with TikTok
+              </a>
+            )}
+            {auth?.configuredProviders.kick && (
+              <a className="btn btn-primary" href="/api/auth/kick">
+                Sign in with Kick
               </a>
             )}
             <a
@@ -181,7 +187,7 @@ export function LandingPage({
               <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
                 <code>DEV_AUTH=true</code> is enabled for local testing. Signing in as a
                 different account switches your active session (you can also link Twitch, YouTube,
-                and TikTok handles to the same map inside Dashboard &rarr; Settings).
+                TikTok, and Kick handles to the same map inside Dashboard &rarr; Settings).
               </p>
             </div>
 
@@ -253,6 +259,7 @@ export function LandingPage({
                 <option value="twitch">Twitch</option>
                 <option value="youtube">YouTube</option>
                 <option value="tiktok">TikTok</option>
+                <option value="kick">Kick</option>
               </select>
               <label htmlFor="custom-dev-login" className="visually-hidden">
                 Custom dev handle
@@ -283,8 +290,8 @@ export function LandingPage({
           <div>
             <strong>2. Multi-Platform Auth &amp; Safe Queue</strong>
             <p className="hint">
-              Sign in with Twitch, YouTube, or TikTok and link multiple platforms to one map.
-              Mods approve incoming pins before they appear on stream.
+              Sign in with Twitch, YouTube, TikTok, or Kick and link multiple platforms to one
+              map. Mods approve incoming pins before they appear on stream.
             </p>
           </div>
           <div>

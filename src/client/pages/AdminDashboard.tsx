@@ -35,6 +35,13 @@ interface AdminDashboardProps {
 
 type AdminTab = 'queue' | 'physical' | 'customizer' | 'settings';
 
+const PROVIDER_LABELS: Record<AuthProvider, string> = {
+  twitch: 'Twitch',
+  youtube: 'YouTube',
+  tiktok: 'TikTok',
+  kick: 'Kick',
+};
+
 export function AdminDashboard({
   slug,
   isCustomDomain,
@@ -247,6 +254,14 @@ export function AdminDashboard({
                 href={`/api/auth/tiktok?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
               >
                 Sign in with TikTok
+              </a>
+            )}
+            {auth?.configuredProviders.kick && (
+              <a
+                className="btn btn-primary"
+                href={`/api/auth/kick?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
+              >
+                Sign in with Kick
               </a>
             )}
             <a
@@ -1253,16 +1268,15 @@ export function AdminDashboard({
               <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
                 <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Connected Streaming Platforms</h2>
                 <p className="hint" style={{ margin: 0 }}>
-                  Link your Twitch, YouTube, and TikTok accounts so you can sign in with any of
-                  them to manage this map.
+                  Link your Twitch, YouTube, TikTok, and Kick accounts so you can sign in with any
+                  of them to manage this map.
                 </p>
 
                 <div style={{ display: 'grid', gap: '0.5rem' }}>
-                  {(['twitch', 'youtube', 'tiktok'] as const).map((prov) => {
+                  {(['twitch', 'youtube', 'tiktok', 'kick'] as const).map((prov) => {
                     const linked = overview.linkedIdentities.find((id) => id.provider === prov);
                     const configured = auth?.configuredProviders[prov] ?? false;
-                    const label =
-                      prov === 'twitch' ? 'Twitch' : prov === 'youtube' ? 'YouTube' : 'TikTok';
+                    const label = PROVIDER_LABELS[prov];
                     return (
                       <div
                         key={prov}
@@ -1353,6 +1367,7 @@ export function AdminDashboard({
                       <option value="twitch">Twitch</option>
                       <option value="youtube">YouTube</option>
                       <option value="tiktok">TikTok</option>
+                      <option value="kick">Kick</option>
                     </select>
                     <input
                       className="input"
@@ -1372,8 +1387,8 @@ export function AdminDashboard({
               <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
                 <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Channel Moderators</h2>
                 <p className="hint" style={{ margin: 0 }}>
-                  Mods from Twitch, YouTube, or TikTok can sign in with their linked platform to
-                  approve pins and manage the checklist.
+                  Mods from Twitch, YouTube, TikTok, or Kick can sign in with their linked platform
+                  to approve pins and manage the checklist.
                 </p>
                 <form
                   style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}
@@ -1400,6 +1415,7 @@ export function AdminDashboard({
                     <option value="twitch">Twitch</option>
                     <option value="youtube">YouTube</option>
                     <option value="tiktok">TikTok</option>
+                    <option value="kick">Kick</option>
                   </select>
                   <input
                     className="input"
@@ -1448,7 +1464,10 @@ export function AdminDashboard({
                 <p className="hint" style={{ margin: 0 }}>
                   Point your own domain (e.g. <code>map.yourchannel.com</code> or local{' '}
                   <code>cozy.localhost</code>) via a CNAME record to{' '}
-                  <code>{overview.customDomain.cnameTarget}</code>.
+                  <code>{overview.customDomain.cnameTarget}</code>. Viewer links (<code>/</code>,{' '}
+                  <code>/join</code>, <code>/overlay</code>) stay on your custom domain;{' '}
+                  <code>/admin</code> automatically redirects to the main ChatMap domain for OAuth
+                  sign-in.
                 </p>
                 <form
                   style={{ display: 'flex', gap: '0.45rem' }}
@@ -1650,6 +1669,7 @@ function EditSubmissionDialog({
                 <option value="twitch">Twitch</option>
                 <option value="youtube">YouTube</option>
                 <option value="tiktok">TikTok</option>
+                <option value="kick">Kick</option>
                 <option value="other">Other</option>
               </select>
             </div>

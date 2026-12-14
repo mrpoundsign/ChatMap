@@ -222,7 +222,7 @@ export function PublicMapPage({
               </div>
 
               <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-                {(['twitch', 'youtube', 'tiktok', 'other'] as const).map((plat) =>
+                {(['twitch', 'youtube', 'tiktok', 'kick', 'other'] as const).map((plat) =>
                   selected.platforms[plat] > 0 ? (
                     <span key={plat} className="stat-pill">
                       {plat}: {selected.platforms[plat]}
@@ -270,7 +270,7 @@ export function PublicMapPage({
           }}
         >
           <span>
-            Platforms: Twitch ({totals.platforms.twitch}) &middot; YouTube ({totals.platforms.youtube}) &middot; TikTok ({totals.platforms.tiktok})
+            Platforms: Twitch ({totals.platforms.twitch}) &middot; YouTube ({totals.platforms.youtube}) &middot; TikTok ({totals.platforms.tiktok}) &middot; Kick ({totals.platforms.kick})
           </span>
           <span>Click any pin to inspect city counts &middot; Scroll to zoom, drag to pan</span>
         </footer>

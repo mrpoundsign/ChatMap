@@ -223,7 +223,7 @@ describe('ChatMap API', () => {
     expect(twitchLogin.status).toBe(200);
     const cookie1 = extractSessionCookie(twitchLogin);
 
-    // Link TikTok & YouTube accounts to the same user
+    // Link TikTok, YouTube & Kick accounts to the same user
     const linkTt = await app.request('/api/auth/dev-link', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
@@ -238,27 +238,34 @@ describe('ChatMap API', () => {
     });
     expect(linkYt.status).toBe(200);
 
+    const linkKick = await app.request('/api/auth/dev-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ provider: 'kick', handle: 'multi_creator_kick' }),
+    });
+    expect(linkKick.status).toBe(200);
+
     const meRes = (await (
       await app.request('/api/auth/me', { headers: { Cookie: cookie1 } })
     ).json()) as AuthSessionInfo;
-    expect(meRes.user?.identities).toHaveLength(3);
+    expect(meRes.user?.identities).toHaveLength(4);
     expect(meRes.accessibleMaps).toHaveLength(1);
     expect(meRes.accessibleMaps[0]!.slug).toBe('multi_creator');
 
-    // Signing in via the linked TikTok handle lands on the exact same map
-    const ttLogin = await app.request('/api/auth/dev-login', {
+    // Signing in via the linked Kick handle lands on the exact same map
+    const kickLogin = await app.request('/api/auth/dev-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'tiktok', login: 'multi_creator_tt' }),
+      body: JSON.stringify({ provider: 'kick', login: 'multi_creator_kick' }),
     });
-    const cookie2 = extractSessionCookie(ttLogin);
+    const cookie2 = extractSessionCookie(kickLogin);
     const me2 = (await (
       await app.request('/api/auth/me', { headers: { Cookie: cookie2 } })
     ).json()) as AuthSessionInfo;
     expect(me2.user?.id).toBe(meRes.user?.id);
     expect(me2.accessibleMaps[0]!.slug).toBe('multi_creator');
 
-    // Unlink TikTok & YouTube, then verify unlinking the last identity (Twitch) is blocked
+    // Unlink TikTok, YouTube & Kick, then verify unlinking the last identity (Twitch) is blocked
     expect(
       (
         await app.request('/api/auth/identities/tiktok', {
@@ -270,6 +277,14 @@ describe('ChatMap API', () => {
     expect(
       (
         await app.request('/api/auth/identities/youtube', {
+          method: 'DELETE',
+          headers: { Cookie: cookie2 },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request('/api/auth/identities/kick', {
           method: 'DELETE',
           headers: { Cookie: cookie2 },
         })
@@ -325,6 +340,7 @@ describe('ChatMap API', () => {
     const tenant = (await tenantRes.json()) as TenantResolution;
     expect(tenant.isCustomDomain).toBe(true);
     expect(tenant.slug).toBe('cozy_stream');
+    expect(tenant.primaryBaseUrl).toBe('http://localhost:8787');
 
     // Unmapped host returns isCustomDomain: false
     const plainTenant = (await (
@@ -494,6 +510,69 @@ describe('ChatMap API', () => {
     expect(csvText).toContain('"Precision"');
     expect(csvText).toContain('"County/District"');
     expect(csvText).toContain('"King County"');
+
+    db.close();
+  });
+
+  it('supports Kick OAuth 2.1 + PKCE routes and Kick viewer platform counts', async () => {
+    // 1. Returns 501 when Kick credentials are missing
+    const unconfigured = createTestHarness();
+    const unconfiguredRes = await unconfigured.app.request('/api/auth/kick');
+    expect(unconfiguredRes.status).toBe(501);
+    unconfigured.db.close();
+
+    // 2. Redirects to Kick OAuth 2.1 authorize endpoint with PKCE S256 when configured
+    const { app, db } = createTestHarness({
+      KICK_CLIENT_ID: 'kick-client-123',
+      KICK_CLIENT_SECRET: 'kick-secret-456',
+    });
+
+    const authStart = await app.request('/api/auth/kick');
+    expect(authStart.status).toBe(302);
+    const location = authStart.headers.get('location') ?? '';
+    const authUrl = new URL(location);
+    expect(authUrl.origin + authUrl.pathname).toBe('https://id.kick.com/oauth/authorize');
+    expect(authUrl.searchParams.get('client_id')).toBe('kick-client-123');
+    expect(authUrl.searchParams.get('response_type')).toBe('code');
+    expect(authUrl.searchParams.get('scope')).toBe('user:read');
+    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authUrl.searchParams.get('code_challenge')).toBeTruthy();
+    expect(authUrl.searchParams.get('redirect_uri')).toBe(
+      'http://localhost:8787/api/auth/kick/callback',
+    );
+
+    // 3. Kick viewer submissions increment totals.platforms.kick
+    const ownerLogin = await app.request('/api/auth/dev-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'kick', login: 'kick_streamer' }),
+    });
+    const ownerCookie = extractSessionCookie(ownerLogin);
+
+    await app.request('/api/admin/kick_streamer/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ requireApproval: false }),
+    });
+
+    const kickSub = await app.request('/api/maps/kick_streamer/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.55' },
+      body: JSON.stringify({
+        viewerName: 'kick_viewer',
+        platform: 'kick',
+        city: 'Denver',
+        state: 'CO',
+        country: 'US',
+      }),
+    });
+    expect(kickSub.status).toBe(201);
+
+    const publicMap = (await (
+      await app.request('/api/maps/kick_streamer')
+    ).json()) as PublicMapPayload;
+    expect(publicMap.totals.viewers).toBe(1);
+    expect(publicMap.totals.platforms.kick).toBe(1);
 
     db.close();
   });

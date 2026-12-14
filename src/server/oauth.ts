@@ -9,7 +9,7 @@ export interface OAuthProfile {
   avatarUrl: string;
 }
 
-const VALID_AUTH_PROVIDERS = new Set<AuthProvider>(['twitch', 'youtube', 'tiktok']);
+const VALID_AUTH_PROVIDERS = new Set<AuthProvider>(['twitch', 'youtube', 'tiktok', 'kick']);
 
 export function normalizeAuthProvider(input: unknown): AuthProvider | null {
   if (typeof input === 'string') {
@@ -33,6 +33,7 @@ export function getConfiguredProviders(env: AppEnv): Record<AuthProvider, boolea
     twitch: Boolean(env.TWITCH_CLIENT_ID?.trim() && env.TWITCH_CLIENT_SECRET?.trim()),
     youtube: Boolean(env.YOUTUBE_CLIENT_ID?.trim() && env.YOUTUBE_CLIENT_SECRET?.trim()),
     tiktok: Boolean(env.TIKTOK_CLIENT_KEY?.trim() && env.TIKTOK_CLIENT_SECRET?.trim()),
+    kick: Boolean(env.KICK_CLIENT_ID?.trim() && env.KICK_CLIENT_SECRET?.trim()),
   };
 }
 
@@ -64,6 +65,18 @@ export function buildAuthorizeUrl(
     u.searchParams.set('code_challenge_method', 'S256');
     u.searchParams.set('state', opts.state);
     u.searchParams.set('prompt', 'select_account');
+    return u.toString();
+  }
+
+  if (provider === 'kick') {
+    const u = new URL('https://id.kick.com/oauth/authorize');
+    u.searchParams.set('client_id', env.KICK_CLIENT_ID!);
+    u.searchParams.set('redirect_uri', opts.redirectUri);
+    u.searchParams.set('response_type', 'code');
+    u.searchParams.set('scope', 'user:read');
+    u.searchParams.set('code_challenge', opts.codeChallenge);
+    u.searchParams.set('code_challenge_method', 'S256');
+    u.searchParams.set('state', opts.state);
     return u.toString();
   }
 
@@ -194,6 +207,51 @@ export async function exchangeOAuthCode(
       handle: handle || `yt_${ytId.slice(0, 12)}`,
       displayName,
       avatarUrl,
+    };
+  }
+
+  if (provider === 'kick') {
+    const tokenRes = await fetch('https://id.kick.com/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: env.KICK_CLIENT_ID!,
+        client_secret: env.KICK_CLIENT_SECRET!,
+        code: opts.code,
+        redirect_uri: opts.redirectUri,
+        ...(opts.codeVerifier ? { code_verifier: opts.codeVerifier } : {}),
+      }),
+    });
+    if (!tokenRes.ok) throw new Error('Failed to exchange Kick OAuth token');
+    const tokenData = (await tokenRes.json()) as { access_token?: string };
+    if (!tokenData.access_token) throw new Error('Kick access token missing');
+
+    const userRes = await fetch('https://api.kick.com/public/v1/users', {
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!userRes.ok) throw new Error('Failed to fetch Kick user profile');
+    const userJson = (await userRes.json()) as {
+      data?: Array<{
+        user_id?: number | string;
+        name?: string;
+        profile_picture?: string;
+      }>;
+    };
+    const u = userJson.data?.[0];
+    if (!u || u.user_id === undefined || u.user_id === null) {
+      throw new Error('Kick user profile missing user_id');
+    }
+    const providerUserId = String(u.user_id);
+    return {
+      provider: 'kick',
+      providerUserId,
+      handle: normalizeHandle(u.name || '') || `kick_${providerUserId}`,
+      displayName: u.name || 'Kick Creator',
+      avatarUrl: u.profile_picture || '',
     };
   }
 

@@ -14,12 +14,12 @@ ChatMap is an open-source, MIT-licensed web application (`https://github.com/mrp
 
 ## 2. Information Stored
 
-- **Viewer submissions:** The normalized location (`city`, `county/district`, `state/region`, `country`, coordinates), your optional name/handle, optional streaming platform (`Twitch`, `YouTube`, `TikTok`, or `Other`), submission timestamp, and a one-way salted cryptographic hash of your IP address used strictly for spam rate-limiting (never shown publicly).
-- **Streamers & moderators:** When signing in with Twitch, YouTube (Google), or TikTok OAuth, ChatMap stores your platform user ID, handle, display name, avatar URL, session cookie token, map styling settings, and any moderator handles or custom domains you configure.
+- **Viewer submissions:** The normalized location (`city`, `county/district`, `state/region`, `country`, coordinates), your optional name/handle, optional streaming platform (`Twitch`, `YouTube`, `TikTok`, `Kick`, or `Other`), submission timestamp, and a one-way salted cryptographic hash of your IP address used strictly for spam rate-limiting (never shown publicly).
+- **Streamers & moderators:** When signing in with Twitch, YouTube (Google), TikTok, or Kick OAuth, ChatMap stores your platform user ID, handle, display name, avatar URL, session cookie token, map styling settings, and any moderator handles or custom domains you configure.
 
 ## 3. Moderation & Removal Rights
 
-- Streamers and their appointed Twitch moderators have full discretion to approve, edit, reject, or permanently delete any submission on their channel's map at any time.
+- Streamers and their appointed moderators have full discretion to approve, edit, reject, or permanently delete any submission on their channel's map at any time.
 - To request removal of a submission from a specific streamer's map, contact that streamer or their channel moderators directly.
 
 ## 4. Acceptable Use
@@ -31,7 +31,7 @@ You agree not to:
 ## 5. Third-Party Services
 
 Depending on how an instance is configured, ChatMap may interact with:
-- **Twitch, YouTube (Google), and TikTok** (OAuth sign-in for streamers and moderators);
+- **Twitch, YouTube (Google), TikTok, and Kick** (OAuth sign-in for streamers and moderators);
 - **OpenStreetMap / Photon / Nominatim** (public geocoding lookups for place coordinates);
 - **Cloudflare** (hosting, D1 storage, and optional Custom Hostname SSL provisioning).
 

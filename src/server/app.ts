@@ -45,7 +45,7 @@ import {
 } from './oauth.js';
 
 const SESSION_COOKIE = 'chatmap_session';
-const VALID_PLATFORMS = new Set<Platform>(['twitch', 'youtube', 'tiktok', 'other']);
+const VALID_PLATFORMS = new Set<Platform>(['twitch', 'youtube', 'tiktok', 'kick', 'other']);
 const VALID_STATUSES = new Set<SubmissionStatus>(['pending', 'approved', 'rejected']);
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,38}[a-z0-9]$/;
 const HOSTNAME_RE = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]{2,63}$/;
@@ -485,6 +485,7 @@ function aggregatePlaces(
     twitch: 0,
     youtube: 0,
     tiktok: 0,
+    kick: 0,
     other: 0,
   };
 
@@ -504,7 +505,7 @@ function aggregatePlaces(
       agg = {
         place: rowToPlaceRecord(row),
         count: 0,
-        platforms: { twitch: 0, youtube: 0, tiktok: 0, other: 0 },
+        platforms: { twitch: 0, youtube: 0, tiktok: 0, kick: 0, other: 0 },
         viewers: [],
         latestApprovedAt: row.reviewed_at || row.created_at,
       };

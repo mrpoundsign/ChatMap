@@ -32,7 +32,7 @@ function makeProjected(
       lng: 0,
     },
     count,
-    platforms: { twitch: count, youtube: 0, tiktok: 0, other: 0 },
+    platforms: { twitch: count, youtube: 0, tiktok: 0, kick: 0, other: 0 },
     viewers: [],
     latestApprovedAt: '2026-12-14T00:00:00.000Z',
   };

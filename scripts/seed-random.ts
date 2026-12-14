@@ -22,7 +22,7 @@ const NOUNS = [
   'kettle', 'finch', 'duck', 'badger', 'koala', 'crab', 'gecko', 'boba',
   'comet', 'pine', 'wren', 'lynx', 'acorn', 'cloud', 'mocha',
 ];
-const PLATFORMS = ['twitch', 'twitch', 'twitch', 'youtube', 'youtube', 'tiktok', 'other'] as const;
+const PLATFORMS = ['twitch', 'twitch', 'twitch', 'youtube', 'youtube', 'tiktok', 'kick', 'other'] as const;
 
 function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]!;

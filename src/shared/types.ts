@@ -1,4 +1,4 @@
-export type Platform = 'twitch' | 'youtube' | 'tiktok' | 'other';
+export type Platform = 'twitch' | 'youtube' | 'tiktok' | 'kick' | 'other';
 
 export type SubmissionStatus = 'pending' | 'approved' | 'rejected';
 
@@ -130,7 +130,7 @@ export interface SubmissionRow {
   reviewedBy: string | null;
 }
 
-export type AuthProvider = 'twitch' | 'youtube' | 'tiktok';
+export type AuthProvider = 'twitch' | 'youtube' | 'tiktok' | 'kick';
 
 export interface LinkedIdentity {
   provider: AuthProvider;

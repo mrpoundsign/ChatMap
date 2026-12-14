@@ -501,6 +501,7 @@ export function SubmitLocationDialog({
               <option value="twitch">Twitch</option>
               <option value="youtube">YouTube</option>
               <option value="tiktok">TikTok</option>
+              <option value="kick">Kick</option>
               <option value="other">Other</option>
             </select>
           </div>

@@ -1,8 +1,8 @@
 # ChatMap
 
-Open-source, multi-streamer interactive viewer map for **Twitch, YouTube, and TikTok** communities.
+Open-source, multi-streamer interactive viewer map for **Twitch, YouTube, TikTok, and Kick** communities.
 
-Viewers enter their city, county/district, state/region, or country, plus optional handle/platform. Streamers and Twitch moderators approve submissions in a queue, display a **flat colorizable SVG map** in OBS Studio, and optionally enable the **Physical Wall-Map Pin Checklist** to keep pushpins on a real map behind them in sync.
+Viewers enter their city, county/district, state/region, or country, plus optional handle/platform. Streamers and appointed moderators approve submissions in a queue, display a **flat colorizable SVG map** in OBS Studio, and optionally enable the **Physical Wall-Map Pin Checklist** to keep pushpins on a real map behind them in sync.
 
 - **Docs & Setup Guide:** [github.com/mrpoundsign/ChatMap#readme](https://github.com/mrpoundsign/ChatMap#readme)
 - **Bug Reports & Feature Requests:** [github.com/mrpoundsign/ChatMap/issues](https://github.com/mrpoundsign/ChatMap/issues)
@@ -13,10 +13,10 @@ Viewers enter their city, county/district, state/region, or country, plus option
 ## Features
 
 - **Flat Colorizable Vector Map (SVG):** Zero WebGL/GPU overhead in OBS. Customize ocean (including **transparent ocean** for OBS overlays), landmass, borders, US state lines, atlas gridlines, country/state choropleth heat-shading, pin styles (`pushpin`, `dot`, `badge`), count tier colors & thresholds, and default framing.
-- **Multi-Platform OAuth & Linking:** Streamers and moderators can sign in with **Twitch**, **YouTube (Google)**, or **TikTok**, and link multiple streaming platforms to one shared map. Each streamer gets `/m/<slug>`, `/m/<slug>/join` (opens directly to the viewer submission form), `/m/<slug>/overlay`, and `/m/<slug>/admin` (with a **Share Links & QR** modal).
+- **Multi-Platform OAuth & Linking:** Streamers and moderators can sign in with **Twitch**, **YouTube (Google)**, **TikTok**, or **Kick** (OAuth 2.1 + PKCE), and link multiple streaming platforms to one shared map. Each streamer gets `/m/<slug>`, `/m/<slug>/join` (opens directly to the viewer submission form), `/m/<slug>/overlay`, and `/m/<slug>/admin` (with a **Share Links & QR** modal).
 - **Approval Queue & Privacy Mode:** Submissions can require approval before appearing on stream. Public Privacy Mode hides individual viewer names on the public map while keeping counts visible—and always shows full names to the streamer/mods in the dashboard.
 - **Physical Wall-Map Pin Checklist:** Grouped by Country → State → City with recommended pushpin colors, alerts when a city's count crosses a color tier (`Swap Pin Color: 3 → 5`), printable stylesheet, and CSV export.
-- **Custom Domains:** Supports mapping streamer domains (e.g., `map.streamer.com` → `/`, `/overlay`, `/admin`) via Cloudflare for SaaS Custom Hostnames (100 free on Cloudflare) or reverse proxy / `*.localhost` locally.
+- **Custom Domains:** Supports mapping streamer domains (e.g., `map.streamer.com` → `/`, `/join`, `/overlay`) via Cloudflare for SaaS Custom Hostnames (100 free on Cloudflare) or reverse proxy / `*.localhost` locally. Visiting `/admin` on a custom domain automatically redirects to `${APP_BASE_URL}/m/<slug>/admin` so all OAuth callbacks and session cookies remain centralized on one primary domain.
 - **Dual Deployment:** Runs serverless on **Cloudflare Workers + D1** OR self-hosted via **Node.js 22+ / Docker / Podman**.
 
 ---
@@ -66,6 +66,7 @@ npm run build
    - **Twitch:** `https://dev.twitch.tv/console/apps` → redirect URI `https://<your-domain>/api/auth/twitch/callback`
    - **YouTube (Google):** Google Cloud Console OAuth 2.0 Client → redirect URI `https://<your-domain>/api/auth/youtube/callback`
    - **TikTok:** TikTok Developer Portal (Login Kit) → redirect URI `https://<your-domain>/api/auth/tiktok/callback`
+   - **Kick:** Kick Developer App (`user:read` scope, OAuth 2.1 + PKCE) → redirect URI `https://<your-domain>/api/auth/kick/callback`
 3. Add Worker secrets for `SESSION_SECRET` and your enabled OAuth providers:
    ```sh
    npx wrangler secret put SESSION_SECRET
@@ -76,6 +77,8 @@ npm run build
    npx wrangler secret put YOUTUBE_CLIENT_SECRET
    npx wrangler secret put TIKTOK_CLIENT_KEY
    npx wrangler secret put TIKTOK_CLIENT_SECRET
+   npx wrangler secret put KICK_CLIENT_ID
+   npx wrangler secret put KICK_CLIENT_SECRET
    ```
 4. *(Optional)* Enable **Cloudflare for SaaS (Custom Hostnames)** (100 free custom domains) in your Cloudflare zone:
    - Create a proxied `AAAA` DNS record `fallback` pointing to `100::` and set it as your **Fallback Origin** under **SSL/TLS → Custom Hostnames**.
