@@ -45,6 +45,73 @@ export interface MapTheme {
 
 export type LocationPrecision = 'city' | 'county' | 'state' | 'country';
 
+export type ViewerVisibility = 'anonymous' | 'private' | 'public';
+
+export type MapDataMode = 'all' | 'live';
+
+export interface ViewerHandleEntry {
+  platform: AuthProvider;
+  handle: string;
+}
+
+export interface ViewerRegistrationInfo {
+  id: string;
+  status: SubmissionStatus;
+  visibility: ViewerVisibility;
+  viewerName: string;
+  platform: Platform;
+  handles: ViewerHandleEntry[];
+  autoCheckin: boolean;
+  place: PlaceRecord;
+  createdAt: string;
+  updatedAt: string;
+  checkedInCurrentSession: boolean;
+  lifetimeCheckins: number;
+}
+
+export interface StreamSessionSummary {
+  id: string;
+  title: string;
+  status: 'live' | 'ended';
+  startedAt: string;
+  endedAt: string | null;
+  checkins: number;
+  countries: number;
+  states: number;
+}
+
+export interface MilestoneEvent {
+  id: string;
+  kind: 'new_country' | 'new_state' | 'country_milestone' | 'state_milestone';
+  label: string;
+  detail: string;
+  visibleAfter: string;
+  createdAt: string;
+}
+
+export interface AdminAnalyticsPayload {
+  allTime: {
+    totalRegistered: number;
+    approved: number;
+    countries: number;
+    states: number;
+    platforms: Record<Platform, number>;
+    visibility: Record<ViewerVisibility, number>;
+    newLast30Days: number;
+    returningViewers: number;
+    lifetimeCheckins: number;
+    autoCheckinOptIn: number;
+  };
+  liveSession: StreamSessionSummary | null;
+  recentSessions: StreamSessionSummary[];
+  mostDiverseSession: StreamSessionSummary | null;
+  monthlyGrowth: Array<{
+    month: string;
+    registrations: number;
+    checkins: number;
+  }>;
+}
+
 export interface PlaceRecord {
   placeKey: string;
   precision: LocationPrecision;
@@ -82,11 +149,15 @@ export interface StreamerPublicInfo {
   privacyMode: boolean;
   requireApproval: boolean;
   submissionsOpen: boolean;
+  maxPrecision: LocationPrecision;
   customDomain: string | null;
 }
 
 export interface PublicMapPayload {
   streamer: StreamerPublicInfo;
+  mode: MapDataMode;
+  liveSession: StreamSessionSummary | null;
+  recentMilestones: MilestoneEvent[];
   theme: MapTheme;
   places: PlaceAggregate[];
   countryCounts: Record<string, number>;
@@ -123,6 +194,9 @@ export interface SubmissionRow {
   id: string;
   viewerName: string;
   platform: Platform;
+  visibility: ViewerVisibility;
+  handles: ViewerHandleEntry[];
+  autoCheckin: boolean;
   status: SubmissionStatus;
   place: PlaceRecord;
   createdAt: string;
@@ -134,6 +208,7 @@ export type AuthProvider = 'twitch' | 'youtube' | 'tiktok' | 'kick';
 
 export interface LinkedIdentity {
   provider: AuthProvider;
+  providerUserId: string;
   handle: string;
   displayName: string;
   avatarUrl: string;
@@ -160,8 +235,11 @@ export interface AdminOverviewPayload {
   streamer: StreamerPublicInfo & {
     ownerHandle: string;
     physicalMapEnabled: boolean;
+    milestoneDelaySeconds: number;
+    botKeyPrefix: string | null;
   };
   role: 'owner' | 'moderator';
+  liveSession: StreamSessionSummary | null;
   theme: MapTheme;
   counts: {
     pending: number;

@@ -40,12 +40,13 @@ async function seed() {
   await db.run(
     `INSERT INTO streamers (
       id, owner_user_id, display_name, avatar_url, slug, map_title,
-      privacy_mode, require_approval, submissions_open, physical_map_enabled, theme_json,
+      privacy_mode, require_approval, submissions_open, physical_map_enabled, max_precision, theme_json,
       custom_domain, cf_hostname_id, custom_domain_status, created_at, updated_at
-    ) VALUES (?, ?, ?, '', ?, ?, 0, 1, 1, 1, ?, ?, NULL, 'manual', ?, ?)
+    ) VALUES (?, ?, ?, '', ?, ?, 0, 1, 1, 1, 'city', ?, ?, NULL, 'manual', ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       map_title = excluded.map_title,
       physical_map_enabled = excluded.physical_map_enabled,
+      max_precision = excluded.max_precision,
       custom_domain = excluded.custom_domain,
       updated_at = excluded.updated_at`,
     [
@@ -87,11 +88,12 @@ async function seed() {
   await db.run(
     `INSERT INTO streamers (
       id, owner_user_id, display_name, avatar_url, slug, map_title,
-      privacy_mode, require_approval, submissions_open, physical_map_enabled, theme_json,
+      privacy_mode, require_approval, submissions_open, physical_map_enabled, max_precision, theme_json,
       custom_domain, cf_hostname_id, custom_domain_status, created_at, updated_at
-    ) VALUES (?, ?, ?, '', ?, ?, 1, 1, 1, 0, ?, NULL, NULL, 'none', ?, ?)
+    ) VALUES (?, ?, ?, '', ?, ?, 1, 1, 1, 0, 'state', ?, NULL, NULL, 'none', ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       map_title = excluded.map_title,
+      max_precision = excluded.max_precision,
       updated_at = excluded.updated_at`,
     [
       otherStreamerId,
@@ -105,7 +107,11 @@ async function seed() {
     ],
   );
 
-  // Reset seed submissions for clean re-runs
+  // Reset seed submissions & sessions for clean re-runs
+  await db.run(`DELETE FROM stream_sessions WHERE streamer_id IN (?, ?)`, [
+    cozyStreamerId,
+    otherStreamerId,
+  ]);
   await db.run(`DELETE FROM submissions WHERE streamer_id IN (?, ?)`, [
     cozyStreamerId,
     otherStreamerId,
@@ -149,14 +155,38 @@ async function seed() {
   ];
 
   let idx = 1;
+  const seededApprovedIds: Array<{ id: string; platform: string }> = [];
   for (const [placeKey, viewerName, platform] of approvedSample) {
+    const subId = `seed-sub-${idx++}`;
+    const visibility = idx % 3 === 0 ? 'anonymous' : idx % 3 === 1 ? 'private' : 'public';
+    const storedName = visibility === 'anonymous' ? '' : viewerName;
     await db.run(
       `INSERT INTO submissions (
-        id, streamer_id, place_key, viewer_name, platform, status, ip_hash,
-        created_at, reviewed_at, reviewed_by
-      ) VALUES (?, ?, ?, ?, ?, 'approved', 'seed', ?, ?, 'twitch:cozy_stream')`,
-      [`seed-sub-${idx++}`, cozyStreamerId, placeKey, viewerName, platform, now, now],
+        id, streamer_id, place_key, viewer_name, platform, visibility, auto_checkin, status, ip_hash,
+        created_at, updated_at, reviewed_at, reviewed_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', 'seed', ?, ?, ?, 'twitch:cozy_stream')`,
+      [
+        subId,
+        cozyStreamerId,
+        placeKey,
+        storedName,
+        platform,
+        visibility,
+        visibility !== 'anonymous' ? 1 : 0,
+        now,
+        now,
+        now,
+      ],
     );
+    if (visibility !== 'anonymous' && platform !== 'other') {
+      await db.run(
+        `INSERT INTO viewer_handles (submission_id, streamer_id, platform, handle, handle_lower)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`,
+        [subId, cozyStreamerId, platform, viewerName, viewerName.toLowerCase()],
+      );
+    }
+    seededApprovedIds.push({ id: subId, platform });
   }
 
   const pendingSample: Array<[string, string, string]> = [
@@ -168,10 +198,43 @@ async function seed() {
   for (const [placeKey, viewerName, platform] of pendingSample) {
     await db.run(
       `INSERT INTO submissions (
-        id, streamer_id, place_key, viewer_name, platform, status, ip_hash, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'pending', 'seed', ?)`,
-      [`seed-sub-${idx++}`, cozyStreamerId, placeKey, viewerName, platform, now],
+        id, streamer_id, place_key, viewer_name, platform, visibility, status, ip_hash, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'public', 'pending', 'seed', ?, ?)`,
+      [`seed-sub-${idx++}`, cozyStreamerId, placeKey, viewerName, platform, now, now],
     );
+  }
+
+  // Seed one archived broadcast session + one live stream check-in session for cozy_stream
+  const pastSessionId = 'seed-session-past';
+  const liveSessionId = 'seed-session-live';
+  const pastStart = new Date(Date.now() - 2 * 86400_000).toISOString();
+  const pastEnd = new Date(Date.now() - 2 * 86400_000 + 3 * 3600_000).toISOString();
+  await db.run(
+    `INSERT INTO stream_sessions (id, streamer_id, title, status, started_at, ended_at)
+     VALUES (?, ?, 'Sunday Chill Stream', 'ended', ?, ?)`,
+    [pastSessionId, cozyStreamerId, pastStart, pastEnd],
+  );
+  await db.run(
+    `INSERT INTO stream_sessions (id, streamer_id, title, status, started_at, ended_at)
+     VALUES (?, ?, 'Today Live Check-In', 'live', ?, NULL)`,
+    [liveSessionId, cozyStreamerId, now],
+  );
+  for (let i = 0; i < seededApprovedIds.length; i++) {
+    const entry = seededApprovedIds[i]!;
+    if (i < 10) {
+      await db.run(
+        `INSERT INTO stream_checkins (session_id, submission_id, streamer_id, source, platform, checked_in_at)
+         VALUES (?, ?, ?, 'command', ?, ?)`,
+        [pastSessionId, entry.id, cozyStreamerId, entry.platform, pastStart],
+      );
+    }
+    if (i % 2 === 0) {
+      await db.run(
+        `INSERT INTO stream_checkins (session_id, submission_id, streamer_id, source, platform, checked_in_at)
+         VALUES (?, ?, ?, 'command', ?, ?)`,
+        [liveSessionId, entry.id, cozyStreamerId, entry.platform, now],
+      );
+    }
   }
 
   // Physical pins demonstrating synced, count_changed, color_changed, and unpinned states
@@ -192,10 +255,10 @@ async function seed() {
   // Sample pin for second streamer
   await db.run(
     `INSERT INTO submissions (
-      id, streamer_id, place_key, viewer_name, platform, status, ip_hash,
-      created_at, reviewed_at, reviewed_by
-    ) VALUES ('seed-other-1', ?, ?, 'windy_arcade', 'twitch', 'approved', 'seed', ?, ?, 'twitch:other_streamer')`,
-    [otherStreamerId, findCityKey('Chicago'), now, now],
+      id, streamer_id, place_key, viewer_name, platform, visibility, status, ip_hash,
+      created_at, updated_at, reviewed_at, reviewed_by
+    ) VALUES ('seed-other-1', ?, ?, 'windy_arcade', 'twitch', 'public', 'approved', 'seed', ?, ?, ?, 'twitch:other_streamer')`,
+    [otherStreamerId, findCityKey('Chicago'), now, now, now],
   );
 
   console.log('Seeded database:', dbPath);

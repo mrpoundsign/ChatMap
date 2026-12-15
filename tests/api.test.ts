@@ -3,12 +3,14 @@ import { createApp } from '../src/server/app.js';
 import { NodeSqliteAdapter } from '../src/server/db-node.js';
 import type { AppEnv } from '../src/server/env.js';
 import type {
+  AdminAnalyticsPayload,
   AdminOverviewPayload,
   AuthSessionInfo,
   PhysicalPinRow,
   PlaceRecord,
   PublicMapPayload,
   TenantResolution,
+  ViewerRegistrationInfo,
 } from '../src/shared/types.js';
 
 function createTestHarness(envOverrides: Partial<AppEnv> = {}) {
@@ -77,6 +79,7 @@ describe('ChatMap API', () => {
         privacyMode: true,
         requireApproval: true,
         physicalMapEnabled: true,
+        maxPrecision: 'city',
         theme: {
           oceanColor: '#112233',
           landColor: '#445566',
@@ -89,11 +92,12 @@ describe('ChatMap API', () => {
     });
     expect(settingsRes.status).toBe(200);
 
-    // 3. Viewer submits a pin for Austin, TX
+    // 3. Viewer submits a public pin for Austin, TX
     const sub1 = await app.request('/api/maps/cozy_stream/submissions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        visibility: 'public',
         viewerName: 'alice_tv',
         platform: 'twitch',
         city: 'Austin',
@@ -171,11 +175,12 @@ describe('ChatMap API', () => {
     ).json()) as { pins: PhysicalPinRow[] };
     expect(pins2.pins[0]!.pinStatus).toBe('synced');
 
-    // Second viewer joins Austin & gets approved -> crosses tier 1 -> 2 -> 'color_changed'
+    // Second public viewer joins Austin & gets approved -> crosses tier 1 -> 2 -> 'color_changed'
     const sub2 = await app.request('/api/maps/cozy_stream/submissions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        visibility: 'public',
         viewerName: 'bob_yt',
         platform: 'youtube',
         city: 'Austin',
@@ -245,10 +250,22 @@ describe('ChatMap API', () => {
     });
     expect(linkKick.status).toBe(200);
 
+    // Linking a second account on the same platform keeps both identities
+    const linkTwitchAlt = await app.request('/api/auth/dev-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+      body: JSON.stringify({ provider: 'twitch', handle: 'multi_creator_alt' }),
+    });
+    expect(linkTwitchAlt.status).toBe(200);
+
     const meRes = (await (
       await app.request('/api/auth/me', { headers: { Cookie: cookie1 } })
     ).json()) as AuthSessionInfo;
-    expect(meRes.user?.identities).toHaveLength(4);
+    expect(meRes.user?.identities).toHaveLength(5);
+    const altTwitchIdentity = meRes.user?.identities.find(
+      (id) => id.provider === 'twitch' && id.handle === 'multi_creator_alt',
+    );
+    expect(altTwitchIdentity?.providerUserId).toBe('dev-twitch-multi_creator_alt');
     expect(meRes.accessibleMaps).toHaveLength(1);
     expect(meRes.accessibleMaps[0]!.slug).toBe('multi_creator');
 
@@ -265,7 +282,7 @@ describe('ChatMap API', () => {
     expect(me2.user?.id).toBe(meRes.user?.id);
     expect(me2.accessibleMaps[0]!.slug).toBe('multi_creator');
 
-    // Unlink TikTok, YouTube & Kick, then verify unlinking the last identity (Twitch) is blocked
+    // Unlink TikTok, YouTube, Kick, and only the alt Twitch account by providerUserId
     expect(
       (
         await app.request('/api/auth/identities/tiktok', {
@@ -288,6 +305,17 @@ describe('ChatMap API', () => {
           method: 'DELETE',
           headers: { Cookie: cookie2 },
         })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request(
+          `/api/auth/identities/twitch?providerUserId=${encodeURIComponent(altTwitchIdentity!.providerUserId)}`,
+          {
+            method: 'DELETE',
+            headers: { Cookie: cookie2 },
+          },
+        )
       ).status,
     ).toBe(200);
     expect(
@@ -430,7 +458,7 @@ describe('ChatMap API', () => {
     await app.request('/api/admin/cozy_stream/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
-      body: JSON.stringify({ requireApproval: false }),
+      body: JSON.stringify({ requireApproval: false, maxPrecision: 'city' }),
     });
 
     const subCounty = await app.request('/api/maps/cozy_stream/submissions', {
@@ -573,6 +601,426 @@ describe('ChatMap API', () => {
     ).json()) as PublicMapPayload;
     expect(publicMap.totals.viewers).toBe(1);
     expect(publicMap.totals.platforms.kick).toBe(1);
+
+    db.close();
+  });
+
+  it('allows updating user account profile and creating a personal map from /account', async () => {
+    const { app, db } = createTestHarness();
+
+    // Sign in without creating a map initially (simulates a moderator-only user)
+    const loginRes = await app.request('/api/auth/dev-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'twitch',
+        login: 'only_mod',
+        displayName: 'Mod One',
+        createMap: false,
+      }),
+    });
+    expect(loginRes.status).toBe(200);
+    const cookie = extractSessionCookie(loginRes);
+
+    // Update account display name
+    const patchRes = await app.request('/api/account', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ displayName: 'Creator One' }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    const meBefore = (await (
+      await app.request('/api/auth/me', { headers: { Cookie: cookie } })
+    ).json()) as AuthSessionInfo;
+    expect(meBefore.user?.displayName).toBe('Creator One');
+    expect(meBefore.accessibleMaps).toHaveLength(0);
+
+    // Create personal viewer map from account page endpoint
+    const createRes = await app.request('/api/account/map', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(createRes.status).toBe(201);
+    const createJson = (await createRes.json()) as { ok: boolean; slug: string };
+    expect(createJson.slug).toBe('only_mod');
+
+    const meAfter = (await (
+      await app.request('/api/auth/me', { headers: { Cookie: cookie } })
+    ).json()) as AuthSessionInfo;
+    expect(meAfter.accessibleMaps).toHaveLength(1);
+    expect(meAfter.accessibleMaps[0]!.role).toBe('owner');
+
+    db.close();
+  });
+
+  it('enforces privacy tiers, default maxPrecision state cap, self-service edit/delete, and live web check-in', async () => {
+    const { app, db } = createTestHarness();
+
+    const ownerLogin = await app.request('/api/auth/dev-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'nana_test' }),
+    });
+    const ownerCookie = extractSessionCookie(ownerLogin);
+
+    // Verify new map defaults to maxPrecision='state'
+    const ov = (await (
+      await app.request('/api/admin/nana_test/overview', { headers: { Cookie: ownerCookie } })
+    ).json()) as AdminOverviewPayload;
+    expect(ov.streamer.maxPrecision).toBe('state');
+
+    // Start live stream check-in session
+    const startRes = await app.request('/api/admin/nana_test/sessions/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ title: 'Evening Chill' }),
+    });
+    expect(startRes.status).toBe(201);
+
+    // 1. Anonymous submission (with city supplied) is clamped to state & auto-approved
+    const anonRes = await app.request('/api/maps/nana_test/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.10' },
+      body: JSON.stringify({
+        visibility: 'anonymous',
+        viewerName: 'should_be_stripped',
+        precision: 'city',
+        city: 'Seattle',
+        state: 'WA',
+        country: 'United States',
+        platform: 'kick',
+        checkInNow: false,
+      }),
+    });
+    expect(anonRes.status).toBe(201);
+    const anonJson = (await anonRes.json()) as {
+      status: string;
+      visibility: string;
+      place: PlaceRecord;
+      viewerToken: string;
+    };
+    expect(anonJson.status).toBe('approved');
+    expect(anonJson.visibility).toBe('anonymous');
+    expect(anonJson.place.precision).toBe('state');
+    expect(anonJson.place.city).toBe('');
+    expect(anonJson.place.placeKey).toBe('state:us:wa');
+
+    // 2. Private viewer with multi-platform handles auto-approves & stays hidden publicly
+    const privRes = await app.request('/api/maps/nana_test/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.11' },
+      body: JSON.stringify({
+        visibility: 'private',
+        viewerName: 'SecretPanda',
+        handles: [
+          { platform: 'twitch', handle: 'secretpanda' },
+          { platform: 'kick', handle: 'secretpanda_k' },
+        ],
+        autoCheckin: true,
+        precision: 'state',
+        state: 'Texas',
+        country: 'US',
+      }),
+    });
+    expect(privRes.status).toBe(201);
+    const privJson = (await privRes.json()) as {
+      status: string;
+      viewerToken: string;
+      checkedInLive: boolean;
+    };
+    expect(privJson.status).toBe('approved');
+    expect(privJson.checkedInLive).toBe(true);
+
+    // 3. Public viewer queues as pending when requireApproval=true
+    const pubRes = await app.request('/api/maps/nana_test/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.12' },
+      body: JSON.stringify({
+        visibility: 'public',
+        viewerName: 'SunnyFox',
+        handles: [{ platform: 'youtube', handle: 'sunnyfox' }],
+        precision: 'country',
+        country: 'Canada',
+      }),
+    });
+    expect(pubRes.status).toBe(201);
+    const pubJson = (await pubRes.json()) as { status: string };
+    expect(pubJson.status).toBe('pending');
+
+    // Public map shows anon + private (2 total), hides Private viewer's name, and Today's Stream shows 1 check-in
+    const allMap = (await (
+      await app.request('/api/maps/nana_test?mode=all')
+    ).json()) as PublicMapPayload;
+    expect(allMap.totals.viewers).toBe(2);
+    const txPlace = allMap.places.find((p) => p.place.placeKey === 'state:us:tx')!;
+    expect(txPlace.viewers).toEqual([]);
+
+    const liveMapBefore = (await (
+      await app.request('/api/maps/nana_test?mode=live')
+    ).json()) as PublicMapPayload;
+    expect(liveMapBefore.totals.viewers).toBe(1);
+
+    // Anonymous viewer clicks 1-tap "I'm watching today!" via X-Viewer-Token
+    const anonCheckin = await app.request('/api/maps/nana_test/viewer/checkin', {
+      method: 'POST',
+      headers: { 'X-Viewer-Token': anonJson.viewerToken },
+    });
+    expect(anonCheckin.status).toBe(200);
+
+    const liveMapAfter = (await (
+      await app.request('/api/maps/nana_test?mode=live')
+    ).json()) as PublicMapPayload;
+    expect(liveMapAfter.totals.viewers).toBe(2);
+
+    // Returning private viewer inspects & updates location + deletes registration
+    const meRes = (await (
+      await app.request('/api/maps/nana_test/viewer/me', {
+        headers: { 'X-Viewer-Token': privJson.viewerToken },
+      })
+    ).json()) as ViewerRegistrationInfo;
+    expect(meRes.handles).toHaveLength(2);
+    expect(meRes.checkedInCurrentSession).toBe(true);
+
+    const patchRes = await app.request('/api/maps/nana_test/viewer/me', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Viewer-Token': privJson.viewerToken,
+      },
+      body: JSON.stringify({ precision: 'country', country: 'United Kingdom' }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    const delRes = await app.request('/api/maps/nana_test/viewer/me', {
+      method: 'DELETE',
+      headers: { 'X-Viewer-Token': anonJson.viewerToken },
+    });
+    expect(delRes.status).toBe(200);
+
+    const meMissing = await app.request('/api/maps/nana_test/viewer/me', {
+      headers: { 'X-Viewer-Token': anonJson.viewerToken },
+    });
+    expect(meMissing.status).toBe(404);
+
+    db.close();
+  });
+
+  it('supports Bot API (!checkin, auto-chat opt-in, session lifecycle, stats, delayed milestones, and analytics)', async () => {
+    const { app, db } = createTestHarness();
+
+    const ownerLogin = await app.request('/api/auth/dev-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'bot_caster' }),
+    });
+    const ownerCookie = extractSessionCookie(ownerLogin);
+
+    // Enable immediate milestone visibility in one test assertion after verifying delay
+    await app.request('/api/admin/bot_caster/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ milestoneDelaySeconds: 60 }),
+    });
+
+    // Generate Bot API key
+    const keyRes = await app.request('/api/admin/bot_caster/bot-key', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+    });
+    expect(keyRes.status).toBe(200);
+    const { apiKey } = (await keyRes.json()) as { apiKey: string };
+    expect(apiKey).toMatch(/^cm_bot_/);
+
+    // Start live stream via Bot API
+    const botStart = await app.request('/api/bot/session/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ title: 'Multiplatform Broadcast' }),
+    });
+    expect(botStart.status).toBe(201);
+
+    // Register one cross-platform Private viewer (opt-in autoCheckin) and one opted-out Private viewer
+    await app.request('/api/maps/bot_caster/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.70' },
+      body: JSON.stringify({
+        visibility: 'private',
+        viewerName: 'MultiViewer',
+        handles: [
+          { platform: 'twitch', handle: 'multi_tw' },
+          { platform: 'kick', handle: 'multi_kick' },
+        ],
+        autoCheckin: true,
+        precision: 'state',
+        state: 'California',
+        country: 'United States',
+        checkInNow: false,
+      }),
+    });
+
+    await app.request('/api/maps/bot_caster/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.71' },
+      body: JSON.stringify({
+        visibility: 'private',
+        viewerName: 'ManualOnly',
+        handles: [{ platform: 'youtube', handle: 'manual_yt' }],
+        autoCheckin: false,
+        precision: 'country',
+        country: 'Australia',
+        checkInNow: false,
+      }),
+    });
+
+    // Milestone delayed 60s should NOT appear yet in recentMilestones
+    const mapWithDelay = (await (
+      await app.request('/api/maps/bot_caster')
+    ).json()) as PublicMapPayload;
+    expect(mapWithDelay.recentMilestones).toHaveLength(0);
+
+    // Set delay to 0s and check in ManualOnly via command + MultiViewer via Twitch command -> deduplicated on Kick
+    await app.request('/api/admin/bot_caster/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ milestoneDelaySeconds: 0 }),
+    });
+
+    const botCheck1 = (await (
+      await app.request('/api/bot/checkin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          platform: 'twitch',
+          handle: 'multi_tw',
+          source: 'command',
+        }),
+      })
+    ).json()) as { status: string; reply: string; unlocked: { newCountry: string; newState: string } };
+    expect(botCheck1.status).toBe('checked_in');
+    expect(botCheck1.reply).toContain('Welcome back, multi_tw!');
+    expect(botCheck1.reply).not.toContain('California');
+    expect(botCheck1.unlocked.newCountry).toBe('United States');
+    expect(botCheck1.unlocked.newState).toBe('California');
+
+    // Same person checking in on Kick is deduplicated
+    const botCheckKick = (await (
+      await app.request('/api/bot/checkin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          platform: 'kick',
+          handle: 'multi_kick',
+          source: 'command',
+        }),
+      })
+    ).json()) as { status: string; reply: string };
+    expect(botCheckKick.status).toBe('already_checked_in');
+
+    // Opted-out viewer is skipped on auto_chat, allowed on explicit command
+    const botAutoSkip = (await (
+      await app.request('/api/bot/checkin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          platform: 'youtube',
+          handle: 'manual_yt',
+          source: 'auto_chat',
+        }),
+      })
+    ).json()) as { status: string };
+    expect(botAutoSkip.status).toBe('skipped_opt_out');
+
+    const botCmdManual = (await (
+      await app.request('/api/bot/checkin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          platform: 'youtube',
+          handle: 'manual_yt',
+          source: 'command',
+        }),
+      })
+    ).json()) as { status: string; unlocked: { newCountry: string } };
+    expect(botCmdManual.status).toBe('checked_in');
+    expect(botCmdManual.unlocked.newCountry).toBe('Australia');
+
+    // Unregistered chatter receives friendly join link without revealing any data
+    const botUnreg = (await (
+      await app.request('/api/bot/checkin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          platform: 'tiktok',
+          handle: 'brand_new_chatter',
+          source: 'command',
+        }),
+      })
+    ).json()) as { status: string; reply: string };
+    expect(botUnreg.status).toBe('unregistered');
+    expect(botUnreg.reply).toContain('/m/bot_caster/join');
+
+    // Check recentMilestones now surfaces immediate milestone & bot stats reflects today's 2 check-ins
+    const publicNow = (await (
+      await app.request('/api/maps/bot_caster?mode=live')
+    ).json()) as PublicMapPayload;
+    expect(publicNow.totals.viewers).toBe(2);
+    expect(publicNow.recentMilestones.length).toBeGreaterThan(0);
+
+    const botStats = (await (
+      await app.request('/api/bot/stats', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      })
+    ).json()) as { today: { checkins: number; countries: number }; allTime: { viewers: number } };
+    expect(botStats.today.checkins).toBe(2);
+    expect(botStats.today.countries).toBe(2);
+    expect(botStats.allTime.viewers).toBe(2);
+
+    // End session + check Admin Analytics
+    const botEnd = await app.request('/api/bot/session/end', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(botEnd.status).toBe(200);
+
+    const analytics = (await (
+      await app.request('/api/admin/bot_caster/analytics', {
+        headers: { Cookie: ownerCookie },
+      })
+    ).json()) as AdminAnalyticsPayload;
+    expect(analytics.allTime.totalRegistered).toBe(2);
+    expect(analytics.allTime.visibility.private).toBe(2);
+    expect(analytics.allTime.lifetimeCheckins).toBe(2);
+    expect(analytics.allTime.autoCheckinOptIn).toBe(1);
+    expect(analytics.mostDiverseSession?.countries).toBe(2);
+
+    // Revoking key immediately rejects subsequent Bot API calls
+    await app.request('/api/admin/bot_caster/bot-key', {
+      method: 'DELETE',
+      headers: { Cookie: ownerCookie },
+    });
+    const afterRevoke = await app.request('/api/bot/stats', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(afterRevoke.status).toBe(401);
 
     db.close();
   });

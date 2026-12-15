@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AuthSessionInfo, TenantResolution } from '../shared/types.js';
 import { api } from './api.js';
+import { AccountPage } from './pages/AccountPage.js';
 import { AdminDashboard } from './pages/AdminDashboard.js';
 import { LandingPage } from './pages/LandingPage.js';
 import { OverlayPage } from './pages/OverlayPage.js';
 import { PublicMapPage } from './pages/PublicMapPage.js';
 import { TermsPage } from './pages/TermsPage.js';
 
-function CustomDomainAdminRedirect({ target }: { target: string }) {
+function CustomDomainPrimaryRedirect({
+  target,
+  title,
+  actionLabel,
+}: {
+  target: string;
+  title: string;
+  actionLabel: string;
+}) {
   useEffect(() => {
     window.location.replace(target);
   }, [target]);
@@ -15,14 +24,14 @@ function CustomDomainAdminRedirect({ target }: { target: string }) {
   return (
     <div className="app-shell container">
       <div className="card" style={{ display: 'grid', gap: '0.75rem', maxWidth: '520px' }}>
-        <h1 style={{ margin: 0, fontSize: '1.2rem' }}>Redirecting to your ChatMap Dashboard...</h1>
+        <h1 style={{ margin: 0, fontSize: '1.2rem' }}>{title}</h1>
         <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-          Dashboard sign-in and administration run on the primary ChatMap domain so your
-          streaming platform OAuth sessions stay unified.
+          Account sign-in, connected platforms, and map administration run on the primary ChatMap
+          domain so your OAuth sessions stay unified.
         </p>
         <div>
           <a className="btn btn-primary" href={target}>
-            Continue to Dashboard
+            {actionLabel}
           </a>
         </div>
       </div>
@@ -81,26 +90,46 @@ export function App() {
     return <TermsPage onNavigate={navigate} />;
   }
 
-  // Custom-domain tenant routing: /, /join, /overlay, /admin map directly to the tenant's slug
+  // Custom-domain tenant routing: /, /join, /overlay, /admin, /account
   if (tenant?.isCustomDomain && tenant.slug) {
     if (pathname === '/overlay') {
       return <OverlayPage slug={tenant.slug} />;
     }
-    if (pathname === '/admin') {
+    if (pathname === '/admin' || pathname === '/account') {
       const primaryBase = tenant.primaryBaseUrl?.trim().replace(/\/+$/, '');
       if (primaryBase) {
         try {
           const primaryOrigin = new URL(primaryBase).origin;
           if (primaryOrigin !== window.location.origin) {
+            if (pathname === '/account') {
+              return (
+                <CustomDomainPrimaryRedirect
+                  target={`${primaryBase}/account`}
+                  title="Redirecting to your ChatMap Account..."
+                  actionLabel="Continue to My Account"
+                />
+              );
+            }
             return (
-              <CustomDomainAdminRedirect
+              <CustomDomainPrimaryRedirect
                 target={`${primaryBase}/m/${tenant.slug}/admin`}
+                title="Redirecting to your ChatMap Dashboard..."
+                actionLabel="Continue to Dashboard"
               />
             );
           }
         } catch {
-          // Ignore invalid primaryBaseUrl and fall back to local AdminDashboard
+          // Ignore invalid primaryBaseUrl and fall back to local route
         }
+      }
+      if (pathname === '/account') {
+        return (
+          <AccountPage
+            auth={auth}
+            onRefreshAuth={refreshAuth}
+            onNavigate={navigate}
+          />
+        );
       }
       return (
         <AdminDashboard
@@ -118,6 +147,16 @@ export function App() {
         isCustomDomain
         autoOpenSubmit={pathname === '/join'}
         auth={auth}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  if (pathname === '/account') {
+    return (
+      <AccountPage
+        auth={auth}
+        onRefreshAuth={refreshAuth}
         onNavigate={navigate}
       />
     );

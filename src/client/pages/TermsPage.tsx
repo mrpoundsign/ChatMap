@@ -68,17 +68,24 @@ export function TermsPage({ onNavigate }: TermsPageProps) {
             <ul style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '0.3rem' }}>
               <li>
                 <strong>Only share general regions you are comfortable making public.</strong>{' '}
-                Viewers may pick their detail level (City / Town, County / District, State / Region,
-                or Country Only).
+                Viewers may pick their detail level up to the streamer&apos;s configured cap
+                (default Country + State/Region; optionally County/District or City/Town).
               </li>
               <li>
                 <strong>Never submit street addresses, exact home coordinates, or anyone else&apos;s
                 private information.</strong>
               </li>
               <li>
-                Approved submissions may appear on live streams, OBS overlays, and public community
-                maps. If a streamer enables Public Privacy Mode, viewer names are hidden publicly
-                while remaining visible to the streamer and their moderators.
+                <strong>Per-viewer privacy choices:</strong> Viewers choose <em>Anonymous</em>{' '}
+                (default — region only, no usernames stored), <em>Private</em> (usernames shared
+                only with the streamer, moderators, and chat bot for <code>!checkin</code>), or{' '}
+                <em>Public</em> (display name may appear on live maps and OBS overlays).
+              </li>
+              <li>
+                <strong>Edit or delete anytime:</strong> Viewers receive a random browser token
+                saved in <code>localStorage</code> so they can update their location, handles, or
+                privacy preference, or permanently delete their registration without creating an
+                account.
               </li>
             </ul>
           </section>
@@ -89,10 +96,11 @@ export function TermsPage({ onNavigate }: TermsPageProps) {
             </h2>
             <ul style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '0.3rem' }}>
               <li>
-                <strong>Viewer submissions:</strong> Normalized region/city name and coordinates,
-                optional viewer handle, optional platform (Twitch / YouTube / TikTok / Kick /
-                Other), timestamp, and a one-way salted cryptographic hash of your IP address used
-                strictly for spam rate-limiting (never displayed publicly).
+                <strong>Viewer submissions:</strong> Normalized location up to the streamer&apos;s
+                configured detail cap, chosen privacy tier, optional linked platform usernames
+                (Twitch / Kick / YouTube / TikTok), optional auto-check-in preference, stream
+                attendance check-ins, and a one-way salted cryptographic hash of your IP address
+                used strictly for spam rate-limiting (never displayed publicly).
               </li>
               <li>
                 <strong>Streamers &amp; moderators:</strong> Signing in with Twitch, YouTube

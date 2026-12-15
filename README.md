@@ -1,8 +1,8 @@
 # ChatMap
 
-Open-source, multi-streamer interactive viewer map for **Twitch, YouTube, TikTok, and Kick** communities.
+Open-source, multi-streamer interactive viewer map & live check-in system for **Twitch, Kick, YouTube, and TikTok** communities.
 
-Viewers enter their city, county/district, state/region, or country, plus optional handle/platform. Streamers and appointed moderators approve submissions in a queue, display a **flat colorizable SVG map** in OBS Studio, and optionally enable the **Physical Wall-Map Pin Checklist** to keep pushpins on a real map behind them in sync.
+Viewers register once on your site with **per-viewer privacy tiers** (**Anonymous** default, **Private** for chat bot recognition without public display, or **Public**), optional multi-platform handles, and configurable location precision (default **Country + State/Region**). During live broadcasts, registered viewers check in with `!checkin` via **TownCrier** / **Streamer.bot** / **TikFinity** (or a 1-tap **"I'm watching today!"** button on the site for anonymous viewers) to populate both **All-Time Community** and **Today's Stream** maps in Horizontal (`16:9`) or Vertical (`9:16`) OBS overlays.
 
 - **Docs & Setup Guide:** [github.com/mrpoundsign/ChatMap#readme](https://github.com/mrpoundsign/ChatMap#readme)
 - **Bug Reports & Feature Requests:** [github.com/mrpoundsign/ChatMap/issues](https://github.com/mrpoundsign/ChatMap/issues)
@@ -12,12 +12,13 @@ Viewers enter their city, county/district, state/region, or country, plus option
 
 ## Features
 
-- **Flat Colorizable Vector Map (SVG):** Zero WebGL/GPU overhead in OBS. Customize ocean (including **transparent ocean** for OBS overlays), landmass, borders, US state lines, atlas gridlines, country/state choropleth heat-shading, pin styles (`pushpin`, `dot`, `badge`), count tier colors & thresholds, and default framing.
-- **Multi-Platform OAuth & Linking:** Streamers and moderators can sign in with **Twitch**, **YouTube (Google)**, **TikTok**, or **Kick** (OAuth 2.1 + PKCE), and link multiple streaming platforms to one shared map. Each streamer gets `/m/<slug>`, `/m/<slug>/join` (opens directly to the viewer submission form), `/m/<slug>/overlay`, and `/m/<slug>/admin` (with a **Share Links & QR** modal).
-- **Approval Queue & Privacy Mode:** Submissions can require approval before appearing on stream. Public Privacy Mode hides individual viewer names on the public map while keeping counts visible—and always shows full names to the streamer/mods in the dashboard.
-- **Physical Wall-Map Pin Checklist:** Grouped by Country → State → City with recommended pushpin colors, alerts when a city's count crosses a color tier (`Swap Pin Color: 3 → 5`), printable stylesheet, and CSV export.
-- **Custom Domains:** Supports mapping streamer domains (e.g., `map.streamer.com` → `/`, `/join`, `/overlay`) via Cloudflare for SaaS Custom Hostnames (100 free on Cloudflare) or reverse proxy / `*.localhost` locally. Visiting `/admin` on a custom domain automatically redirects to `${APP_BASE_URL}/m/<slug>/admin` so all OAuth callbacks and session cookies remain centralized on one primary domain.
-- **Dual Deployment:** Runs serverless on **Cloudflare Workers + D1** OR self-hosted via **Node.js 22+ / Docker / Podman**.
+- **Per-Viewer Privacy Tiers & Self-Service:** Viewers choose **Anonymous** (default, region-only), **Private** (streamer/mods + `!checkin` bot only), or **Public** recognition, and can link Twitch, Kick, YouTube, and TikTok handles to one registration so they are never double-counted. Returning browsers get an automatic token (`localStorage`) to edit location/handles/privacy or delete their registration anytime.
+- **All-Time Community vs. Today's Stream Modes:** View and stream both the cumulative community map and active broadcast check-ins (`?mode=all` or `?mode=live`), backed by **Stream Analytics** (returning viewers, monthly growth, platform & visibility breakdowns, most diverse broadcast).
+- **TownCrier / Streamer.bot / TikFinity Bot API:** Per-streamer Bot API keys power `POST /api/bot/checkin` (`!checkin` + opt-in auto-chat check-in without ever revealing location in chat), `POST /api/bot/session/start` & `/end`, and `GET /api/bot/stats`.
+- **Horizontal & Vertical Flat SVG Overlays + Delayed Milestones:** Zero WebGL/GPU overhead in OBS with `16:9` horizontal and `9:16` vertical (`?layout=vertical`) layouts, transparent ocean support, and privacy-delayed (`30s` default) **New Country / State Unlocked** celebration popups.
+- **Configurable Precision Cap:** Streamers can cap viewer location detail (default **Country + State/Region**, or allow County / City) and optionally enable the **Physical Wall-Map Pin Checklist** (Country → State → City + CSV export).
+- **Multi-Platform OAuth & User Account Page:** Streamers and moderators sign in via OAuth (**Twitch**, **YouTube (Google)**, **TikTok**, or **Kick** with OAuth 2.1 + PKCE) and manage their display name, connected streaming accounts, and maps from `/account`.
+- **Custom Domains & Dual Deployment:** Streamer domains (`/`, `/join`, `/overlay`) via Cloudflare for SaaS or reverse proxy (with `/admin` and `/account` redirecting cleanly to the primary domain for OAuth), running on **Cloudflare Workers + D1** OR **Node.js 22+ / Docker / Podman**.
 
 ---
 

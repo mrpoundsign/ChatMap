@@ -62,9 +62,9 @@ async function main() {
     await db.run(
       `INSERT INTO streamers (
         id, owner_user_id, display_name, avatar_url, slug, map_title,
-        privacy_mode, require_approval, submissions_open, physical_map_enabled, theme_json,
+        privacy_mode, require_approval, submissions_open, physical_map_enabled, max_precision, theme_json,
         custom_domain, cf_hostname_id, custom_domain_status, created_at, updated_at
-      ) VALUES (?, ?, ?, '', ?, ?, 0, 1, 1, 0, ?, NULL, NULL, 'none', ?, ?)`,
+      ) VALUES (?, ?, ?, '', ?, ?, 0, 1, 1, 0, 'city', ?, NULL, NULL, 'none', ?, ?)`,
       [
         id,
         userId,
@@ -100,17 +100,21 @@ async function main() {
     const place = pick(weightedPool);
     approvedByPlace.set(place.placeKey, (approvedByPlace.get(place.placeKey) ?? 0) + 1);
     const created = new Date(Date.now() - Math.floor(Math.random() * 14 * 86400_000)).toISOString();
+    const handle = randomHandle(i);
+    const visibility = handle ? (i % 2 === 0 ? 'public' : 'private') : 'anonymous';
     await db.run(
       `INSERT INTO submissions (
-        id, streamer_id, place_key, viewer_name, platform, status, ip_hash,
-        created_at, reviewed_at, reviewed_by
-      ) VALUES (?, ?, ?, ?, ?, 'approved', 'rand-seed', ?, ?, ?)`,
+        id, streamer_id, place_key, viewer_name, platform, visibility, status, ip_hash,
+        created_at, updated_at, reviewed_at, reviewed_by
+      ) VALUES (?, ?, ?, ?, ?, ?, 'approved', 'rand-seed', ?, ?, ?, ?)`,
       [
         `rand-${targetSlug}-app-${i}`,
         streamer.id,
         place.placeKey,
-        randomHandle(i),
+        handle,
         pick(PLATFORMS),
+        visibility,
+        created,
         created,
         now,
         targetSlug,
@@ -123,14 +127,15 @@ async function main() {
     const place = pick(FALLBACK_CITIES);
     await db.run(
       `INSERT INTO submissions (
-        id, streamer_id, place_key, viewer_name, platform, status, ip_hash, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'pending', 'rand-seed', ?)`,
+        id, streamer_id, place_key, viewer_name, platform, visibility, status, ip_hash, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'public', 'pending', 'rand-seed', ?, ?)`,
       [
         `rand-${targetSlug}-pend-${i}`,
         streamer.id,
         place.placeKey,
-        randomHandle(500 + i),
+        randomHandle(500 + i) || `viewer_${500 + i}`,
         pick(PLATFORMS),
+        now,
         now,
       ],
     );

@@ -72,10 +72,20 @@ export function LandingPage({
             <>
               <span className="stat-pill">Signed in as {auth.user.displayName}</span>
               {auth.user.identities.map((id) => (
-                <span key={`${id.provider}:${id.handle}`} className="badge">
+                <span key={`${id.provider}:${id.providerUserId}`} className="badge">
                   {PROVIDER_LABELS[id.provider]}: {id.handle}
                 </span>
               ))}
+              <a
+                className="btn btn-sm btn-primary"
+                href="/account"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/account');
+                }}
+              >
+                Account
+              </a>
               <button type="button" className="btn btn-sm" onClick={handleLogout} disabled={busy}>
                 Sign out
               </button>
@@ -97,7 +107,7 @@ export function LandingPage({
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
             {auth?.configuredProviders.twitch && (
               <a className="btn btn-primary" href="/api/auth/twitch">
                 Sign in with Twitch
@@ -118,6 +128,18 @@ export function LandingPage({
                 Sign in with Kick
               </a>
             )}
+            {auth?.authenticated && (
+              <a
+                className="btn btn-primary"
+                href="/account"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/account');
+                }}
+              >
+                Manage Connected Platforms
+              </a>
+            )}
             <a
               className="btn"
               href="/m/cozy_stream"
@@ -129,6 +151,17 @@ export function LandingPage({
               View Demo Map (if seeded)
             </a>
           </div>
+          {!auth?.authenticated &&
+            !auth?.devAuthEnabled &&
+            !auth?.configuredProviders.twitch &&
+            !auth?.configuredProviders.youtube &&
+            !auth?.configuredProviders.tiktok &&
+            !auth?.configuredProviders.kick && (
+              <p className="hint" style={{ margin: 0 }}>
+                Sign in requires OAuth credentials (Twitch, YouTube, TikTok, or Kick) configured on
+                the server.
+              </p>
+            )}
         </section>
 
         {auth?.authenticated && auth.accessibleMaps.length > 0 && (
@@ -185,9 +218,19 @@ export function LandingPage({
             <div>
               <h2 style={{ margin: '0 0 0.25rem' }}>Local Dev Sign-In</h2>
               <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-                <code>DEV_AUTH=true</code> is enabled for local testing. Signing in as a
-                different account switches your active session (you can also link Twitch, YouTube,
-                TikTok, and Kick handles to the same map inside Dashboard &rarr; Settings).
+                <code>DEV_AUTH=true</code> is enabled for local testing. Manual platform selection
+                here is for dev only&mdash;in production, users sign in strictly via OAuth and
+                connect additional platforms on their{' '}
+                <a
+                  href="/account"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('/account');
+                  }}
+                >
+                  Account
+                </a>{' '}
+                page.
               </p>
             </div>
 

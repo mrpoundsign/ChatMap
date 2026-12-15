@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatPrecisionLabel } from '../../shared/geoCodes.js';
 import { MAP_PRESETS } from '../../shared/themes.js';
 import type {
+  AdminAnalyticsPayload,
   AdminOverviewPayload,
   AuthProvider,
   AuthSessionInfo,
   LocationPrecision,
+  MapDataMode,
   MapPresetId,
   MapTheme,
   MapTier,
@@ -33,7 +35,7 @@ interface AdminDashboardProps {
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'queue' | 'physical' | 'customizer' | 'settings';
+type AdminTab = 'queue' | 'analytics' | 'physical' | 'customizer' | 'settings';
 
 const PROVIDER_LABELS: Record<AuthProvider, string> = {
   twitch: 'Twitch',
@@ -51,6 +53,7 @@ export function AdminDashboard({
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('queue');
   const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
+  const [analytics, setAnalytics] = useState<AdminAnalyticsPayload | null>(null);
   const [publicMap, setPublicMap] = useState<PublicMapPayload | null>(null);
   const [submissions, setSubmissions] = useState<SubmissionRow[]>([]);
   const [physicalPins, setPhysicalPins] = useState<PhysicalPinRow[]>([]);
@@ -78,13 +81,17 @@ export function AdminDashboard({
   const [requireApproval, setRequireApproval] = useState(true);
   const [submissionsOpen, setSubmissionsOpen] = useState(true);
   const [physicalMapEnabled, setPhysicalMapEnabled] = useState(false);
+  const [maxPrecision, setMaxPrecision] = useState<LocationPrecision>('state');
+  const [milestoneDelaySeconds, setMilestoneDelaySeconds] = useState(30);
+  const [revealedBotKey, setRevealedBotKey] = useState('');
   const [modProvider, setModProvider] = useState<AuthProvider>('twitch');
   const [modInput, setModInput] = useState('');
-  const [linkProvider, setLinkProvider] = useState<AuthProvider>('youtube');
-  const [linkHandleInput, setLinkHandleInput] = useState('');
   const [domainInput, setDomainInput] = useState('');
   const [obsTransparent, setObsTransparent] = useState(false);
   const [obsHideHud, setObsHideHud] = useState(false);
+  const [obsMode, setObsMode] = useState<MapDataMode>('all');
+  const [obsLayout, setObsLayout] = useState<'horizontal' | 'vertical'>('horizontal');
+  const [obsMilestones, setObsMilestones] = useState(true);
   const [shareOpen, setShareOpen] = useState(false);
 
   const basePath = isCustomDomain ? '' : `/m/${slug}`;
@@ -93,13 +100,15 @@ export function AdminDashboard({
     setLoading(true);
     setError('');
     try {
-      const [ov, mapData, subsRes, pinsRes] = await Promise.all([
+      const [ov, an, mapData, subsRes, pinsRes] = await Promise.all([
         api.getAdminOverview(slug),
+        api.getAnalytics(slug),
         api.getPublicMap(slug),
         api.getSubmissions(slug, statusFilter === 'all' ? undefined : statusFilter),
         api.getPhysicalPins(slug),
       ]);
       setOverview(ov);
+      setAnalytics(an);
       setPublicMap(mapData);
       setSubmissions(subsRes.submissions);
       setPhysicalPins(pinsRes.pins);
@@ -110,6 +119,8 @@ export function AdminDashboard({
       setRequireApproval(ov.streamer.requireApproval);
       setSubmissionsOpen(ov.streamer.submissionsOpen);
       setPhysicalMapEnabled(ov.streamer.physicalMapEnabled);
+      setMaxPrecision(ov.streamer.maxPrecision);
+      setMilestoneDelaySeconds(ov.streamer.milestoneDelaySeconds);
       if (!ov.streamer.physicalMapEnabled) {
         setTab((prev) => (prev === 'physical' ? 'queue' : prev));
       }
@@ -205,6 +216,8 @@ export function AdminDashboard({
       requireApproval,
       submissionsOpen,
       physicalMapEnabled,
+      maxPrecision,
+      milestoneDelaySeconds,
     });
     notify('Settings saved!');
     await onRefreshAuth();
@@ -301,8 +314,11 @@ export function AdminDashboard({
     Boolean(overview.customDomain.domain),
   );
   const overlayQuery = [
+    obsMode === 'live' ? 'mode=live' : '',
+    obsLayout === 'vertical' ? 'layout=vertical' : '',
     obsTransparent ? 'transparent=1' : '',
     obsHideHud ? 'hud=0' : '',
+    !obsMilestones ? 'milestones=0' : '',
   ]
     .filter(Boolean)
     .join('&');
@@ -352,16 +368,28 @@ export function AdminDashboard({
             OBS Overlay
           </a>
           {!isCustomDomain && (
-            <a
-              className="btn btn-sm"
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/');
-              }}
-            >
-              Home
-            </a>
+            <>
+              <a
+                className="btn btn-sm"
+                href="/account"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/account');
+                }}
+              >
+                Account
+              </a>
+              <a
+                className="btn btn-sm"
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/');
+                }}
+              >
+                Home
+              </a>
+            </>
           )}
         </div>
       </header>
@@ -373,6 +401,63 @@ export function AdminDashboard({
           </div>
         )}
 
+        <div
+          className="card no-print"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.65rem',
+            padding: '0.75rem 1rem',
+          }}
+        >
+          <div>
+            {overview.liveSession ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <span className="badge badge-success">LIVE STREAM CHECK-IN ACTIVE</span>
+                <strong>{overview.liveSession.checkins}</strong> check-ins &middot;{' '}
+                <strong>{overview.liveSession.countries}</strong> countries &middot;{' '}
+                <strong>{overview.liveSession.states}</strong> states
+              </div>
+            ) : (
+              <div>
+                <strong>Today&apos;s Stream Check-In is Offline</strong>{' '}
+                <span className="hint" style={{ display: 'inline' }}>
+                  Start a live session manually or let TownCrier / Streamer.bot open one when you go live.
+                </span>
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '0.45rem' }}>
+            {overview.liveSession ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={async () => {
+                  await api.endStreamSession(slug);
+                  notify('Ended live stream check-in session.');
+                  await loadAll();
+                }}
+              >
+                End Stream Check-In
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={async () => {
+                  await api.startStreamSession(slug);
+                  notify('Started live stream check-in session!');
+                  await loadAll();
+                }}
+              >
+                Start Stream Check-In
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="tabs no-print" role="tablist" aria-label="Dashboard sections">
           <button
             type="button"
@@ -383,6 +468,16 @@ export function AdminDashboard({
           >
             Approval Queue
             <span className="badge badge-warn">{overview.counts.pending}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={tab === 'analytics'}
+            onClick={() => setTab('analytics')}
+          >
+            Analytics &amp; Sessions
           </button>
 
           {overview.streamer.physicalMapEnabled && (
@@ -499,7 +594,8 @@ export function AdminDashboard({
                         />
                       </th>
                       <th>Viewer</th>
-                      <th>Platform</th>
+                      <th>Privacy</th>
+                      <th>Handles / Platform</th>
                       <th>Location</th>
                       <th>Status</th>
                       <th>Actions</th>
@@ -521,8 +617,30 @@ export function AdminDashboard({
                             }}
                           />
                         </td>
-                        <td>{sub.viewerName || <span className="hint">Anonymous</span>}</td>
-                        <td>{sub.platform}</td>
+                        <td>
+                          {sub.viewerName || <span className="hint">Anonymous</span>}
+                          {sub.autoCheckin && (
+                            <div>
+                              <span className="badge">auto !checkin</span>
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <span className="badge">{sub.visibility}</span>
+                        </td>
+                        <td>
+                          {sub.handles.length > 0 ? (
+                            <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                              {sub.handles.map((h) => (
+                                <span key={`${h.platform}:${h.handle}`} className="badge">
+                                  {h.platform}:{h.handle}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            sub.platform
+                          )}
+                        </td>
                         <td>
                           {sub.place.displayLabel}{' '}
                           <span className="badge">
@@ -584,6 +702,125 @@ export function AdminDashboard({
                 </table>
               </div>
             )}
+          </section>
+        )}
+
+        {/* TAB: ANALYTICS & STREAM SESSIONS */}
+        {tab === 'analytics' && analytics && (
+          <section style={{ display: 'grid', gap: '1rem' }}>
+            <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))' }}>
+              <div className="card">
+                <div className="hint">Total Registered</div>
+                <strong style={{ fontSize: '1.5rem' }}>{analytics.allTime.totalRegistered}</strong>
+              </div>
+              <div className="card">
+                <div className="hint">Countries / US States</div>
+                <strong style={{ fontSize: '1.5rem' }}>
+                  {analytics.allTime.countries} / {analytics.allTime.states}
+                </strong>
+              </div>
+              <div className="card">
+                <div className="hint">New Last 30 Days</div>
+                <strong style={{ fontSize: '1.5rem' }}>{analytics.allTime.newLast30Days}</strong>
+              </div>
+              <div className="card">
+                <div className="hint">Returning Viewers (2+)</div>
+                <strong style={{ fontSize: '1.5rem' }}>{analytics.allTime.returningViewers}</strong>
+              </div>
+              <div className="card">
+                <div className="hint">Lifetime Check-Ins</div>
+                <strong style={{ fontSize: '1.5rem' }}>{analytics.allTime.lifetimeCheckins}</strong>
+              </div>
+              <div className="card">
+                <div className="hint">Auto Check-In Opt-In</div>
+                <strong style={{ fontSize: '1.5rem' }}>{analytics.allTime.autoCheckinOptIn}</strong>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))' }}>
+              <div className="card" style={{ display: 'grid', gap: '0.5rem' }}>
+                <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Privacy Tier Breakdown</h2>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <span className="stat-pill">Anonymous: {analytics.allTime.visibility.anonymous}</span>
+                  <span className="stat-pill">Private: {analytics.allTime.visibility.private}</span>
+                  <span className="stat-pill">Public: {analytics.allTime.visibility.public}</span>
+                </div>
+                <h3 style={{ margin: '0.4rem 0 0', fontSize: '0.95rem' }}>Viewership by Platform</h3>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <span className="stat-pill">Twitch: {analytics.allTime.platforms.twitch}</span>
+                  <span className="stat-pill">Kick: {analytics.allTime.platforms.kick}</span>
+                  <span className="stat-pill">YouTube: {analytics.allTime.platforms.youtube}</span>
+                  <span className="stat-pill">TikTok: {analytics.allTime.platforms.tiktok}</span>
+                  <span className="stat-pill">Other: {analytics.allTime.platforms.other}</span>
+                </div>
+              </div>
+
+              <div className="card" style={{ display: 'grid', gap: '0.5rem' }}>
+                <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Most Diverse Broadcast</h2>
+                {analytics.mostDiverseSession ? (
+                  <p style={{ margin: 0 }}>
+                    <strong>{analytics.mostDiverseSession.countries} countries</strong> &amp;{' '}
+                    <strong>{analytics.mostDiverseSession.states} US states</strong> ({analytics.mostDiverseSession.checkins} check-ins)
+                    <span className="hint">
+                      Started {new Date(analytics.mostDiverseSession.startedAt).toLocaleString()}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    Start a stream check-in session to track per-broadcast diversity.
+                  </p>
+                )}
+
+                {analytics.monthlyGrowth.length > 0 && (
+                  <>
+                    <h3 style={{ margin: '0.4rem 0 0', fontSize: '0.95rem' }}>Monthly Growth</h3>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {analytics.monthlyGrowth.map((m) => (
+                        <span key={m.month} className="badge">
+                          {m.month}: +{m.registrations} regs / {m.checkins} check-ins
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="card" style={{ display: 'grid', gap: '0.65rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Recent Stream Sessions</h2>
+              {analytics.recentSessions.length === 0 ? (
+                <p className="hint" style={{ margin: 0 }}>No stream check-in sessions recorded yet.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Started</th>
+                        <th>Status</th>
+                        <th>Check-Ins</th>
+                        <th>Countries</th>
+                        <th>US States</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analytics.recentSessions.map((s) => (
+                        <tr key={s.id}>
+                          <td>{new Date(s.startedAt).toLocaleString()}</td>
+                          <td>
+                            <span className={`badge ${s.status === 'live' ? 'badge-success' : ''}`}>
+                              {s.status}
+                            </span>
+                          </td>
+                          <td>{s.checkins}</td>
+                          <td>{s.countries}</td>
+                          <td>{s.states}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -1118,8 +1355,46 @@ export function AdminDashboard({
                 />
               </div>
 
+              <div className="field">
+                <label htmlFor="settings-max-precision">Maximum Viewer Location Detail</label>
+                <span className="hint">
+                  Cap how specific viewer locations can be (recommended: Country + State/Region for
+                  viewer privacy).
+                </span>
+                <select
+                  id="settings-max-precision"
+                  className="select"
+                  value={maxPrecision}
+                  onChange={(e) => setMaxPrecision(e.target.value as LocationPrecision)}
+                >
+                  <option value="country">Country Only</option>
+                  <option value="state">Country + State / Region (Recommended)</option>
+                  <option value="county">Up to County / District</option>
+                  <option value="city">Up to City / Town</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="settings-milestone-delay">
+                  Milestone Celebration Delay (seconds)
+                </label>
+                <span className="hint">
+                  Delays &ldquo;New Country / State Unlocked&rdquo; OBS popups (default 30s) so
+                  locations aren&apos;t linked to a viewer who just checked in.
+                </span>
+                <input
+                  id="settings-milestone-delay"
+                  type="number"
+                  min={0}
+                  max={300}
+                  className="input"
+                  value={milestoneDelaySeconds}
+                  onChange={(e) => setMilestoneDelaySeconds(Number(e.target.value) || 0)}
+                />
+              </div>
+
               <label className="color-row">
-                <span>Require Mod/Streamer Approval before pins appear</span>
+                <span>Require Mod Approval for public usernames (anon &amp; private post immediately)</span>
                 <input
                   type="checkbox"
                   checked={requireApproval}
@@ -1230,6 +1505,30 @@ export function AdminDashboard({
 
               <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
                 <h2 style={{ margin: 0, fontSize: '1.1rem' }}>OBS Browser Source URL</h2>
+                <div className="field">
+                  <label htmlFor="obs-mode-select">Map Mode</label>
+                  <select
+                    id="obs-mode-select"
+                    className="select"
+                    value={obsMode}
+                    onChange={(e) => setObsMode(e.target.value as MapDataMode)}
+                  >
+                    <option value="all">All-Time Community Map</option>
+                    <option value="live">Today&apos;s Stream Check-Ins</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="obs-layout-select">Layout Orientation</label>
+                  <select
+                    id="obs-layout-select"
+                    className="select"
+                    value={obsLayout}
+                    onChange={(e) => setObsLayout(e.target.value as 'horizontal' | 'vertical')}
+                  >
+                    <option value="horizontal">Horizontal (16:9 Stream)</option>
+                    <option value="vertical">Vertical (9:16 TikTok / Shorts)</option>
+                  </select>
+                </div>
                 <label className="color-row">
                   <span>Force Transparent Background</span>
                   <input
@@ -1244,6 +1543,14 @@ export function AdminDashboard({
                     type="checkbox"
                     checked={obsHideHud}
                     onChange={(e) => setObsHideHud(e.target.checked)}
+                  />
+                </label>
+                <label className="color-row">
+                  <span>Show New Country / State Milestone Celebrations</span>
+                  <input
+                    type="checkbox"
+                    checked={obsMilestones}
+                    onChange={(e) => setObsMilestones(e.target.checked)}
                   />
                 </label>
                 <input
@@ -1266,122 +1573,118 @@ export function AdminDashboard({
               </div>
 
               <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
-                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Connected Streaming Platforms</h2>
+                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
+                  Bot &amp; TownCrier Integration (<code>!checkin</code>)
+                </h2>
                 <p className="hint" style={{ margin: 0 }}>
-                  Link your Twitch, YouTube, TikTok, and Kick accounts so you can sign in with any
-                  of them to manage this map.
+                  Connect TownCrier, Streamer.bot, or TikFinity so chatters can type{' '}
+                  <code>!checkin</code> across Twitch, Kick, YouTube, and TikTok without revealing
+                  their location in chat.
                 </p>
 
-                <div style={{ display: 'grid', gap: '0.5rem' }}>
-                  {(['twitch', 'youtube', 'tiktok', 'kick'] as const).map((prov) => {
-                    const linked = overview.linkedIdentities.find((id) => id.provider === prov);
-                    const configured = auth?.configuredProviders[prov] ?? false;
-                    const label = PROVIDER_LABELS[prov];
-                    return (
-                      <div
-                        key={prov}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '0.5rem',
-                          padding: '0.4rem 0',
-                          borderBottom: '1px solid var(--border-color)',
-                        }}
-                      >
-                        <div>
-                          <strong>{label}</strong>{' '}
-                          {linked ? (
-                            <span className="badge badge-success">
-                              Connected: {linked.handle}
-                            </span>
-                          ) : (
-                            <span className="hint" style={{ display: 'inline' }}>
-                              Not linked
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.35rem' }}>
-                          {configured && (
-                            <a
-                              className="btn btn-sm"
-                              href={`/api/auth/${prov}?action=link&returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
-                            >
-                              {linked ? 'Relink' : `Link ${label}`}
-                            </a>
-                          )}
-                          {linked && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              disabled={overview.linkedIdentities.length <= 1}
-                              title={
-                                overview.linkedIdentities.length <= 1
-                                  ? 'Keep at least one connected platform'
-                                  : undefined
-                              }
-                              onClick={async () => {
-                                try {
-                                  await api.unlinkIdentity(prov);
-                                  notify(`Unlinked ${label}.`);
-                                  await onRefreshAuth();
-                                  await loadAll();
-                                } catch (err) {
-                                  notify(err instanceof Error ? err.message : 'Unlink failed');
-                                }
-                              }}
-                            >
-                              Unlink
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {auth?.devAuthEnabled && (
-                  <form
-                    style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (!linkHandleInput.trim()) return;
-                      try {
-                        await api.devLink(linkProvider, linkHandleInput.trim());
-                        setLinkHandleInput('');
-                        notify(`Linked ${linkProvider} handle!`);
-                        await onRefreshAuth();
-                        await loadAll();
-                      } catch (err) {
-                        notify(err instanceof Error ? err.message : 'Failed to link handle');
-                      }
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  {overview.streamer.botKeyPrefix ? (
+                    <span className="badge badge-success">
+                      Key active: <code>{overview.streamer.botKeyPrefix}...</code>
+                    </span>
+                  ) : (
+                    <span className="hint" style={{ display: 'inline' }}>
+                      No Bot API key generated yet
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={async () => {
+                      const res = await api.generateBotKey(slug);
+                      setRevealedBotKey(res.apiKey);
+                      notify('Generated new Bot API key! Copy it now.');
+                      await loadAll();
                     }}
                   >
-                    <select
-                      className="select"
-                      style={{ width: '120px' }}
-                      aria-label="Dev link platform"
-                      value={linkProvider}
-                      onChange={(e) => setLinkProvider(e.target.value as AuthProvider)}
+                    {overview.streamer.botKeyPrefix ? 'Rotate API Key' : 'Generate API Key'}
+                  </button>
+                  {overview.streamer.botKeyPrefix && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={async () => {
+                        await api.revokeBotKey(slug);
+                        setRevealedBotKey('');
+                        notify('Bot API key revoked.');
+                        await loadAll();
+                      }}
                     >
-                      <option value="twitch">Twitch</option>
-                      <option value="youtube">YouTube</option>
-                      <option value="tiktok">TikTok</option>
-                      <option value="kick">Kick</option>
-                    </select>
-                    <input
-                      className="input"
-                      style={{ flex: 1, minWidth: '140px' }}
-                      placeholder="Dev link handle..."
-                      aria-label="Dev link handle"
-                      value={linkHandleInput}
-                      onChange={(e) => setLinkHandleInput(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-sm btn-primary">
-                      Dev Link
+                      Revoke
                     </button>
-                  </form>
+                  )}
+                </div>
+
+                {revealedBotKey && (
+                  <div className="alert alert-success" style={{ display: 'grid', gap: '0.4rem' }}>
+                    <strong>Copy your Bot API key (shown once):</strong>
+                    <div style={{ display: 'flex', gap: '0.4rem' }}>
+                      <input type="text" readOnly className="input" value={revealedBotKey} />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(revealedBotKey);
+                          notify('Copied Bot API key!');
+                        }}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </div>
                 )}
+
+                <div className="hint" style={{ display: 'grid', gap: '0.25rem' }}>
+                  <div>
+                    <strong>Check-in:</strong>{' '}
+                    <code>POST {window.location.origin}/api/bot/checkin</code>
+                  </div>
+                  <div>
+                    <strong>Stream Start / End:</strong>{' '}
+                    <code>POST /api/bot/session/start</code> &amp; <code>/api/bot/session/end</code>
+                  </div>
+                  <div>
+                    <strong>Header:</strong>{' '}
+                    <code>Authorization: Bearer &lt;BOT_API_KEY&gt;</code>
+                  </div>
+                </div>
+              </div>
+
+              <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
+                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Connected Streaming Platforms</h2>
+                <p className="hint" style={{ margin: 0 }}>
+                  Connect multiple streaming accounts (Twitch, YouTube, TikTok, Kick) on your
+                  User Account page so you can sign in with any of them to manage this map.
+                </p>
+
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {overview.linkedIdentities.map((id) => (
+                    <span
+                      key={`${id.provider}:${id.providerUserId}`}
+                      className="badge badge-success"
+                    >
+                      {PROVIDER_LABELS[id.provider]}: @{id.handle}
+                    </span>
+                  ))}
+                </div>
+
+                <div>
+                  <a
+                    className="btn btn-sm btn-primary"
+                    href="/account"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigate('/account');
+                    }}
+                  >
+                    Manage Connected Platforms
+                  </a>
+                </div>
               </div>
 
               <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PublicMapPayload } from '../../shared/types.js';
+import type { MapDataMode, MilestoneEvent, PublicMapPayload } from '../../shared/types.js';
 import { api } from '../api.js';
 import { FlatWorldMap } from '../components/FlatWorldMap.js';
 
@@ -10,9 +10,15 @@ interface OverlayPageProps {
 export function OverlayPage({ slug }: OverlayPageProps) {
   const [data, setData] = useState<PublicMapPayload | null>(null);
   const [recentKeys, setRecentKeys] = useState<Set<string>>(new Set());
+  const [activeMilestone, setActiveMilestone] = useState<MilestoneEvent | null>(null);
   const prevCountsRef = useRef<Map<string, number>>(new Map());
+  const seenMilestonesRef = useRef<Set<string>>(new Set());
+  const initialLoadedRef = useRef(false);
 
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const mode: MapDataMode = params.get('mode') === 'live' ? 'live' : 'all';
+  const verticalLayout = params.get('layout') === 'vertical';
+  const showMilestones = params.get('milestones') !== '0';
   const forceTransparent = params.get('transparent') === '1';
   const hideHud = params.get('hud') === '0';
   const pollSeconds = Math.max(4, Math.min(60, Number(params.get('poll')) || 10));
@@ -27,9 +33,12 @@ export function OverlayPage({ slug }: OverlayPageProps) {
 
   useEffect(() => {
     let active = true;
+    initialLoadedRef.current = false;
+    seenMilestonesRef.current = new Set();
+
     const load = async () => {
       try {
-        const next = await api.getPublicMap(slug);
+        const next = await api.getPublicMap(slug, mode);
         if (!active) return;
 
         const prevCounts = prevCountsRef.current;
@@ -54,6 +63,27 @@ export function OverlayPage({ slug }: OverlayPageProps) {
           nextMap.set(p.place.placeKey, p.count);
         }
         prevCountsRef.current = nextMap;
+
+        if (!initialLoadedRef.current) {
+          for (const m of next.recentMilestones) {
+            seenMilestonesRef.current.add(m.id);
+          }
+          initialLoadedRef.current = true;
+        } else if (showMilestones) {
+          const fresh = next.recentMilestones.find(
+            (m) => !seenMilestonesRef.current.has(m.id),
+          );
+          for (const m of next.recentMilestones) {
+            seenMilestonesRef.current.add(m.id);
+          }
+          if (fresh) {
+            setActiveMilestone(fresh);
+            setTimeout(() => {
+              if (active) setActiveMilestone(null);
+            }, 8000);
+          }
+        }
+
         setData(next);
       } catch {
         // Retry on next poll interval
@@ -66,7 +96,7 @@ export function OverlayPage({ slug }: OverlayPageProps) {
       active = false;
       clearInterval(timer);
     };
-  }, [slug, pollSeconds]);
+  }, [slug, mode, showMilestones, pollSeconds]);
 
   if (!data) {
     return null;
@@ -75,6 +105,126 @@ export function OverlayPage({ slug }: OverlayPageProps) {
   const theme = forceTransparent
     ? { ...data.theme, transparentOcean: true }
     : data.theme;
+
+  const topRegions = data.places.slice(0, 5);
+
+  if (verticalLayout) {
+    return (
+      <div
+        style={{
+          position: 'relative',
+          width: '100vw',
+          height: '100vh',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          background: theme.transparentOcean ? 'transparent' : theme.oceanColor,
+        }}
+      >
+        {!hideHud && (
+          <div
+            style={{
+              padding: '0.85rem',
+              display: 'grid',
+              gap: '0.45rem',
+              background: 'rgba(11, 16, 27, 0.84)',
+              color: '#f8fafc',
+              borderBottom: '1px solid rgba(148, 163, 184, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '1rem' }}>{data.streamer.mapTitle}</strong>
+              <span
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  padding: '0.15rem 0.5rem',
+                  borderRadius: '999px',
+                  background: mode === 'live' ? 'rgba(34, 197, 94, 0.22)' : 'rgba(148, 163, 184, 0.2)',
+                  border: '1px solid rgba(148, 163, 184, 0.35)',
+                }}
+              >
+                {mode === 'live' ? "TODAY'S STREAM" : 'ALL-TIME'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.82rem' }}>
+              <span>
+                <strong>{data.totals.viewers}</strong> {mode === 'live' ? 'check-ins' : 'viewers'}
+              </span>
+              <span>&middot;</span>
+              <span>
+                <strong>{data.totals.countries}</strong> countries
+              </span>
+              <span>&middot;</span>
+              <span>
+                <strong>{data.totals.states}</strong> US states
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <FlatWorldMap
+            theme={theme}
+            places={data.places}
+            countryCounts={data.countryCounts}
+            stateCounts={data.stateCounts}
+            recentPlaceKeys={recentKeys}
+            overlayMode
+            hideControls
+            hideLegend={hideHud}
+            heightStyle="100%"
+          />
+
+          {activeMilestone && (
+            <div
+              role="status"
+              style={{
+                position: 'absolute',
+                bottom: '0.75rem',
+                left: '0.75rem',
+                right: '0.75rem',
+                padding: '0.65rem 0.85rem',
+                borderRadius: '0.65rem',
+                background: 'rgba(109, 40, 217, 0.94)',
+                color: '#ffffff',
+                border: '1px solid rgba(255, 255, 255, 0.35)',
+                boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{activeMilestone.label}</div>
+              {activeMilestone.detail && (
+                <div style={{ fontSize: '0.8rem', opacity: 0.9 }}>{activeMilestone.detail}</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!hideHud && topRegions.length > 0 && (
+          <div
+            style={{
+              padding: '0.65rem 0.85rem',
+              background: 'rgba(11, 16, 27, 0.84)',
+              color: '#f8fafc',
+              borderTop: '1px solid rgba(148, 163, 184, 0.25)',
+              display: 'flex',
+              gap: '0.5rem',
+              flexWrap: 'wrap',
+              fontSize: '0.78rem',
+            }}
+          >
+            <strong style={{ opacity: 0.8 }}>Top regions:</strong>
+            {topRegions.map((p) => (
+              <span key={p.place.placeKey}>
+                {p.place.displayLabel} ({p.count})
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
@@ -110,9 +260,42 @@ export function OverlayPage({ slug }: OverlayPageProps) {
         >
           <span>{data.streamer.mapTitle}</span>
           <span>&middot;</span>
-          <span>{data.totals.viewers} viewers</span>
+          <span>{mode === 'live' ? "Today's Stream" : 'All-Time'}</span>
+          <span>&middot;</span>
+          <span>
+            {data.totals.viewers} {mode === 'live' ? 'check-ins' : 'viewers'}
+          </span>
           <span>&middot;</span>
           <span>{data.totals.countries} countries</span>
+          {data.totals.states > 0 && (
+            <>
+              <span>&middot;</span>
+              <span>{data.totals.states} states</span>
+            </>
+          )}
+        </div>
+      )}
+
+      {activeMilestone && (
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            top: '0.75rem',
+            right: '0.75rem',
+            maxWidth: '340px',
+            padding: '0.7rem 0.95rem',
+            borderRadius: '0.65rem',
+            background: 'rgba(109, 40, 217, 0.94)',
+            color: '#ffffff',
+            border: '1px solid rgba(255, 255, 255, 0.35)',
+            boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{activeMilestone.label}</div>
+          {activeMilestone.detail && (
+            <div style={{ fontSize: '0.8rem', opacity: 0.9 }}>{activeMilestone.detail}</div>
+          )}
         </div>
       )}
     </div>

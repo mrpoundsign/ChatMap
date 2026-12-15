@@ -8,13 +8,13 @@ ChatMap is an open-source, MIT-licensed web application (`https://github.com/mrp
 
 ## 1. Voluntary Location Sharing & Privacy
 
-- **Only share general regions you are comfortable making public.** Viewers may choose their detail level (**City / Town**, **County / District**, **State / Region**, or **Country Only**).
+- **Only share general regions you are comfortable making public.** Viewers may choose their detail level up to the streamer's configured cap (default **Country + State/Region**; optionally **County / District** or **City / Town**).
 - **Never submit street addresses, apartment numbers, exact home coordinates, or anyone else's private information.**
-- Submissions may be displayed on live broadcasts, OBS overlays, and public community maps unless the streamer enables **Public Privacy Mode** (which hides viewer names publicly while still showing viewer names to the streamer and their moderators).
+- **Per-viewer privacy choices:** Viewers choose **Anonymous** (default — region only, website check-in only), **Private** (handles visible only to the streamer, moderators, and `!checkin` bot), or **Public** (name may appear on the community map and OBS overlays). Returning viewers receive a random browser token saved in `localStorage` so they can edit or delete their registration anytime.
 
 ## 2. Information Stored
 
-- **Viewer submissions:** The normalized location (`city`, `county/district`, `state/region`, `country`, coordinates), your optional name/handle, optional streaming platform (`Twitch`, `YouTube`, `TikTok`, `Kick`, or `Other`), submission timestamp, and a one-way salted cryptographic hash of your IP address used strictly for spam rate-limiting (never shown publicly).
+- **Viewer submissions:** The normalized location, privacy preference, optional linked platform usernames (`Twitch`, `Kick`, `YouTube`, `TikTok`), optional auto-check-in opt-in, live stream check-ins, and a one-way salted cryptographic hash of your IP address used strictly for spam rate-limiting (never shown publicly).
 - **Streamers & moderators:** When signing in with Twitch, YouTube (Google), TikTok, or Kick OAuth, ChatMap stores your platform user ID, handle, display name, avatar URL, session cookie token, map styling settings, and any moderator handles or custom domains you configure.
 
 ## 3. Moderation & Removal Rights

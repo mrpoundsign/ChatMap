@@ -1,14 +1,20 @@
 import type {
+  AdminAnalyticsPayload,
   AdminOverviewPayload,
   AuthProvider,
   AuthSessionInfo,
   CustomDomainInfo,
   LocationPrecision,
+  MapDataMode,
   PhysicalPinRow,
   PlaceRecord,
   PublicMapPayload,
+  StreamSessionSummary,
   SubmissionRow,
   TenantResolution,
+  ViewerHandleEntry,
+  ViewerRegistrationInfo,
+  ViewerVisibility,
 } from '../shared/types.js';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -50,11 +56,22 @@ export const api = {
         body: JSON.stringify({ provider, handle, displayName }),
       },
     ),
-  unlinkIdentity: (provider: AuthProvider) =>
+  unlinkIdentity: (provider: AuthProvider, providerUserId?: string) =>
     requestJson<{ ok: boolean }>(
-      `/api/auth/identities/${encodeURIComponent(provider)}`,
+      `/api/auth/identities/${encodeURIComponent(provider)}${
+        providerUserId ? `?providerUserId=${encodeURIComponent(providerUserId)}` : ''
+      }`,
       { method: 'DELETE' },
     ),
+  updateAccount: (displayName: string) =>
+    requestJson<{ ok: boolean; displayName: string }>('/api/account', {
+      method: 'PATCH',
+      body: JSON.stringify({ displayName }),
+    }),
+  createMyMap: () =>
+    requestJson<{ ok: boolean; slug: string }>('/api/account/map', {
+      method: 'POST',
+    }),
   logout: () => requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   geocode: (q: string, precision: LocationPrecision = 'city') =>
@@ -62,14 +79,20 @@ export const api = {
       `/api/geocode?q=${encodeURIComponent(q)}&precision=${encodeURIComponent(precision)}`,
     ),
 
-  getPublicMap: (slug: string) =>
-    requestJson<PublicMapPayload>(`/api/maps/${encodeURIComponent(slug)}`),
+  getPublicMap: (slug: string, mode: MapDataMode = 'all') =>
+    requestJson<PublicMapPayload>(
+      `/api/maps/${encodeURIComponent(slug)}?mode=${encodeURIComponent(mode)}`,
+    ),
 
   submitLocation: (
     slug: string,
     body: {
       viewerName?: string;
       platform?: string;
+      visibility?: ViewerVisibility;
+      handles?: ViewerHandleEntry[];
+      autoCheckin?: boolean;
+      checkInNow?: boolean;
       precision?: LocationPrecision;
       place?: PlaceRecord;
       city?: string;
@@ -81,11 +104,66 @@ export const api = {
     requestJson<{
       id: string;
       status: string;
+      visibility: ViewerVisibility;
       place: PlaceRecord;
+      viewerToken: string;
+      checkedInLive: boolean;
       message: string;
     }>(`/api/maps/${encodeURIComponent(slug)}/submissions`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  getMyRegistration: (slug: string, viewerToken: string) =>
+    requestJson<ViewerRegistrationInfo>(
+      `/api/maps/${encodeURIComponent(slug)}/viewer/me`,
+      { headers: { 'X-Viewer-Token': viewerToken } },
+    ),
+
+  updateMyRegistration: (
+    slug: string,
+    viewerToken: string,
+    body: {
+      viewerName?: string;
+      platform?: string;
+      visibility?: ViewerVisibility;
+      handles?: ViewerHandleEntry[];
+      autoCheckin?: boolean;
+      precision?: LocationPrecision;
+      place?: PlaceRecord;
+      city?: string;
+      county?: string;
+      state?: string;
+      country?: string;
+    },
+  ) =>
+    requestJson<{ registration: ViewerRegistrationInfo; message: string }>(
+      `/api/maps/${encodeURIComponent(slug)}/viewer/me`,
+      {
+        method: 'PATCH',
+        headers: { 'X-Viewer-Token': viewerToken },
+        body: JSON.stringify(body),
+      },
+    ),
+
+  deleteMyRegistration: (slug: string, viewerToken: string) =>
+    requestJson<{ ok: boolean }>(
+      `/api/maps/${encodeURIComponent(slug)}/viewer/me`,
+      {
+        method: 'DELETE',
+        headers: { 'X-Viewer-Token': viewerToken },
+      },
+    ),
+
+  checkInViewer: (slug: string, viewerToken: string) =>
+    requestJson<{
+      ok: boolean;
+      alreadyCheckedIn: boolean;
+      sessionId: string;
+      message: string;
+    }>(`/api/maps/${encodeURIComponent(slug)}/viewer/checkin`, {
+      method: 'POST',
+      headers: { 'X-Viewer-Token': viewerToken },
     }),
 
   getAdminOverview: (slug: string) =>
@@ -155,12 +233,43 @@ export const api = {
       requireApproval?: boolean;
       submissionsOpen?: boolean;
       physicalMapEnabled?: boolean;
+      maxPrecision?: LocationPrecision;
+      milestoneDelaySeconds?: number;
       theme?: unknown;
     },
   ) =>
     requestJson<{ ok: boolean; slug: string }>(
       `/api/admin/${encodeURIComponent(slug)}/settings`,
       { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+
+  startStreamSession: (slug: string, title = '') =>
+    requestJson<{ ok: boolean; session: StreamSessionSummary }>(
+      `/api/admin/${encodeURIComponent(slug)}/sessions/start`,
+      { method: 'POST', body: JSON.stringify({ title }) },
+    ),
+
+  endStreamSession: (slug: string) =>
+    requestJson<{ ok: boolean; session: StreamSessionSummary }>(
+      `/api/admin/${encodeURIComponent(slug)}/sessions/end`,
+      { method: 'POST' },
+    ),
+
+  getAnalytics: (slug: string) =>
+    requestJson<AdminAnalyticsPayload>(
+      `/api/admin/${encodeURIComponent(slug)}/analytics`,
+    ),
+
+  generateBotKey: (slug: string) =>
+    requestJson<{ ok: boolean; apiKey: string; prefix: string }>(
+      `/api/admin/${encodeURIComponent(slug)}/bot-key`,
+      { method: 'POST' },
+    ),
+
+  revokeBotKey: (slug: string) =>
+    requestJson<{ ok: boolean }>(
+      `/api/admin/${encodeURIComponent(slug)}/bot-key`,
+      { method: 'DELETE' },
     ),
 
   addModerator: (slug: string, provider: AuthProvider, handle: string) =>

@@ -44,6 +44,31 @@ export function formatPrecisionLabel(precision: LocationPrecision): string {
   return PRECISION_META[precision]?.shortLabel ?? 'City';
 }
 
+export const PRECISION_RANK: Record<LocationPrecision, number> = {
+  country: 1,
+  state: 2,
+  county: 3,
+  city: 4,
+};
+
+export function clampPrecision(
+  requested: LocationPrecision,
+  maxAllowed: LocationPrecision,
+): LocationPrecision {
+  return PRECISION_RANK[requested] <= PRECISION_RANK[maxAllowed]
+    ? requested
+    : maxAllowed;
+}
+
+export function allowedPrecisions(
+  maxAllowed: LocationPrecision,
+): LocationPrecision[] {
+  const rank = PRECISION_RANK[maxAllowed];
+  return (['city', 'county', 'state', 'country'] as const).filter(
+    (p) => PRECISION_RANK[p] <= rank,
+  );
+}
+
 // ISO-3166-1 numeric ID (used by world-atlas/countries-110m.json) -> ISO-3166-1 alpha-2
 export const ISO_NUMERIC_TO_ALPHA2: Record<string, string> = {
   '004': 'AF', '008': 'AL', '012': 'DZ', '020': 'AD', '024': 'AO',
