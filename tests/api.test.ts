@@ -47,16 +47,15 @@ describe('ChatMap API', () => {
     db.close();
   });
 
-  it('enforces approval queue, privacy mode, cross-platform moderator permissions, and physical pin deltas', async () => {
+  it('enforces approval queue, privacy mode, Discord moderator permissions, and physical pin deltas', async () => {
     const { app, db } = createTestHarness();
 
-    // 1. Owner logs in with Twitch
+    // 1. Owner logs in with Discord
     const ownerLogin = await app.request('/api/auth/dev-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        login: 'cozy_stream',
-        provider: 'twitch',
+        username: 'cozy_stream',
         displayName: 'CozyStreamer',
       }),
     });
@@ -64,11 +63,11 @@ describe('ChatMap API', () => {
     const ownerCookie = extractSessionCookie(ownerLogin);
     expect(ownerCookie).toContain('chatmap_session=');
 
-    // 2. Owner adds a YouTube moderator and enables privacy mode + custom color tier
+    // 2. Owner adds a Discord moderator and enables privacy mode + custom color tier
     const addModRes = await app.request('/api/admin/cozy_stream/moderators', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
-      body: JSON.stringify({ provider: 'youtube', handle: 'cozy_mod' }),
+      body: JSON.stringify({ discordUsername: 'cozy_mod' }),
     });
     expect(addModRes.status).toBe(201);
 
@@ -116,11 +115,11 @@ describe('ChatMap API', () => {
     expect(publicBefore.totals.viewers).toBe(0);
     expect(publicBefore.theme.oceanColor).toBe('#112233');
 
-    // 4. YouTube Moderator logs in; mod can approve pins but gets 403 on owner settings
+    // 4. Discord Moderator logs in; mod can approve pins but gets 403 on owner settings
     const modLogin = await app.request('/api/auth/dev-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'youtube', login: 'cozy_mod' }),
+      body: JSON.stringify({ username: 'cozy_mod' }),
     });
     const modCookie = extractSessionCookie(modLogin);
 
@@ -216,116 +215,174 @@ describe('ChatMap API', () => {
     db.close();
   });
 
-  it('supports multi-platform linking, cross-platform sign-in, and safe unlinking', async () => {
-    const { app, db } = createTestHarness();
+  it('supports Discord OAuth2 + PKCE routes and 1-click Mod Invite Links', async () => {
+    // 1. Returns 501 when Discord credentials are missing
+    const unconfigured = createTestHarness();
+    const unconfiguredRes = await unconfigured.app.request('/api/auth/discord');
+    expect(unconfiguredRes.status).toBe(501);
+    unconfigured.db.close();
 
-    // Sign in with Twitch
-    const twitchLogin = await app.request('/api/auth/dev-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'twitch', login: 'multi_creator' }),
+    // 2. Redirects to Discord OAuth2 authorize endpoint with PKCE S256 when configured
+    const { app, db } = createTestHarness({
+      DISCORD_CLIENT_ID: 'discord-client-123',
+      DISCORD_CLIENT_SECRET: 'discord-secret-456',
     });
-    expect(twitchLogin.status).toBe(200);
-    const cookie1 = extractSessionCookie(twitchLogin);
 
-    // Link TikTok, YouTube & Kick accounts to the same user
-    const linkTt = await app.request('/api/auth/dev-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
-      body: JSON.stringify({ provider: 'tiktok', handle: 'multi_creator_tt' }),
-    });
-    expect(linkTt.status).toBe(200);
-
-    const linkYt = await app.request('/api/auth/dev-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
-      body: JSON.stringify({ provider: 'youtube', handle: 'multi_creator_yt' }),
-    });
-    expect(linkYt.status).toBe(200);
-
-    const linkKick = await app.request('/api/auth/dev-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
-      body: JSON.stringify({ provider: 'kick', handle: 'multi_creator_kick' }),
-    });
-    expect(linkKick.status).toBe(200);
-
-    // Linking a second account on the same platform keeps both identities
-    const linkTwitchAlt = await app.request('/api/auth/dev-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
-      body: JSON.stringify({ provider: 'twitch', handle: 'multi_creator_alt' }),
-    });
-    expect(linkTwitchAlt.status).toBe(200);
-
-    const meRes = (await (
-      await app.request('/api/auth/me', { headers: { Cookie: cookie1 } })
-    ).json()) as AuthSessionInfo;
-    expect(meRes.user?.identities).toHaveLength(5);
-    const altTwitchIdentity = meRes.user?.identities.find(
-      (id) => id.provider === 'twitch' && id.handle === 'multi_creator_alt',
+    const authStart = await app.request('/api/auth/discord');
+    expect(authStart.status).toBe(302);
+    const location = authStart.headers.get('location') ?? '';
+    const authUrl = new URL(location);
+    expect(authUrl.origin + authUrl.pathname).toBe('https://discord.com/oauth2/authorize');
+    expect(authUrl.searchParams.get('client_id')).toBe('discord-client-123');
+    expect(authUrl.searchParams.get('response_type')).toBe('code');
+    expect(authUrl.searchParams.get('scope')).toBe('identify email');
+    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authUrl.searchParams.get('code_challenge')).toBeTruthy();
+    expect(authUrl.searchParams.get('redirect_uri')).toBe(
+      'http://localhost:8787/api/auth/discord/callback',
     );
-    expect(altTwitchIdentity?.providerUserId).toBe('dev-twitch-multi_creator_alt');
-    expect(meRes.accessibleMaps).toHaveLength(1);
-    expect(meRes.accessibleMaps[0]!.slug).toBe('multi_creator');
 
-    // Signing in via the linked Kick handle lands on the exact same map
-    const kickLogin = await app.request('/api/auth/dev-login', {
+    const originalFetch = globalThis.fetch;
+    try {
+      // 2a. Rejects unverified Discord accounts (no session cookie created)
+      const unverifiedState = authUrl.searchParams.get('state')!;
+      globalThis.fetch = async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === 'https://discord.com/api/oauth2/token') {
+          return new Response(JSON.stringify({ access_token: 'tok-unverified' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === 'https://discord.com/api/v10/users/@me') {
+          return new Response(
+            JSON.stringify({
+              id: '900001',
+              username: 'unverified_user',
+              global_name: 'UnverifiedUser',
+              verified: false,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return originalFetch(input);
+      };
+
+      const unverifiedCb = await app.request(
+        `/api/auth/discord/callback?code=code-1&state=${encodeURIComponent(unverifiedState)}`,
+      );
+      expect(unverifiedCb.status).toBe(403);
+      expect(await unverifiedCb.text()).toContain('verified email');
+      expect(unverifiedCb.headers.get('set-cookie') ?? '').not.toContain('chatmap_session=');
+
+      // 2b. Allows verified Discord accounts and issues session cookie
+      const verifiedStart = await app.request('/api/auth/discord');
+      expect(verifiedStart.status).toBe(302);
+      const verifiedState = new URL(verifiedStart.headers.get('location')!).searchParams.get('state')!;
+      globalThis.fetch = async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === 'https://discord.com/api/oauth2/token') {
+          return new Response(JSON.stringify({ access_token: 'tok-verified' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url === 'https://discord.com/api/v10/users/@me') {
+          return new Response(
+            JSON.stringify({
+              id: '900002',
+              username: 'verified_creator',
+              global_name: 'VerifiedCreator',
+              verified: true,
+              email: 'creator@example.com',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return originalFetch(input);
+      };
+
+      const verifiedCb = await app.request(
+        `/api/auth/discord/callback?code=code-2&state=${encodeURIComponent(verifiedState)}`,
+      );
+      expect(verifiedCb.status).toBe(302);
+      expect(verifiedCb.headers.get('location')).toBe('/m/verified_creator/admin');
+      expect(extractSessionCookie(verifiedCb)).toContain('chatmap_session=');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // 3. 1-click Mod Invite Link grants moderator access and cannot be reused
+    const ownerLogin = await app.request('/api/auth/dev-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'kick', login: 'multi_creator_kick' }),
+      body: JSON.stringify({ username: 'invite_owner' }),
     });
-    const cookie2 = extractSessionCookie(kickLogin);
-    const me2 = (await (
-      await app.request('/api/auth/me', { headers: { Cookie: cookie2 } })
-    ).json()) as AuthSessionInfo;
-    expect(me2.user?.id).toBe(meRes.user?.id);
-    expect(me2.accessibleMaps[0]!.slug).toBe('multi_creator');
+    const ownerCookie = extractSessionCookie(ownerLogin);
 
-    // Unlink TikTok, YouTube, Kick, and only the alt Twitch account by providerUserId
-    expect(
-      (
-        await app.request('/api/auth/identities/tiktok', {
-          method: 'DELETE',
-          headers: { Cookie: cookie2 },
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await app.request('/api/auth/identities/youtube', {
-          method: 'DELETE',
-          headers: { Cookie: cookie2 },
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await app.request('/api/auth/identities/kick', {
-          method: 'DELETE',
-          headers: { Cookie: cookie2 },
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await app.request(
-          `/api/auth/identities/twitch?providerUserId=${encodeURIComponent(altTwitchIdentity!.providerUserId)}`,
-          {
-            method: 'DELETE',
-            headers: { Cookie: cookie2 },
-          },
-        )
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await app.request('/api/auth/identities/twitch', {
-          method: 'DELETE',
-          headers: { Cookie: cookie2 },
-        })
-      ).status,
-    ).toBe(400);
+    const inviteRes = await app.request('/api/admin/invite_owner/mod-invites', {
+      method: 'POST',
+      headers: { Cookie: ownerCookie },
+    });
+    expect(inviteRes.status).toBe(201);
+    const inviteJson = (await inviteRes.json()) as { token: string; inviteUrl: string };
+    expect(inviteJson.inviteUrl).toBe(`http://localhost:8787/invite/${inviteJson.token}`);
+
+    const previewRes = await app.request(`/api/invites/${inviteJson.token}`);
+    expect(previewRes.status).toBe(200);
+    const previewJson = (await previewRes.json()) as { slug: string; valid: boolean };
+    expect(previewJson.valid).toBe(true);
+    expect(previewJson.slug).toBe('invite_owner');
+
+    const modLogin = await app.request('/api/auth/dev-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'invited_mod', createMap: false }),
+    });
+    const modCookie = extractSessionCookie(modLogin);
+
+    const acceptRes = await app.request(`/api/invites/${inviteJson.token}/accept`, {
+      method: 'POST',
+      headers: { Cookie: modCookie },
+    });
+    expect(acceptRes.status).toBe(200);
+    const acceptJson = (await acceptRes.json()) as { slug: string; role: string };
+    expect(acceptJson.slug).toBe('invite_owner');
+    expect(acceptJson.role).toBe('moderator');
+
+    const meMod = (await (
+      await app.request('/api/auth/me', { headers: { Cookie: modCookie } })
+    ).json()) as AuthSessionInfo;
+    expect(meMod.accessibleMaps.some((m) => m.slug === 'invite_owner' && m.role === 'moderator')).toBe(
+      true,
+    );
+
+    // Reusing the same invite returns 410 Gone
+    const reuseRes = await app.request(`/api/invites/${inviteJson.token}`);
+    expect(reuseRes.status).toBe(410);
+
+    // 4. Kick viewer submissions still increment totals.platforms.kick cleanly
+    await app.request('/api/admin/invite_owner/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ requireApproval: false }),
+    });
+    const kickSub = await app.request('/api/maps/invite_owner/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.55' },
+      body: JSON.stringify({
+        viewerName: 'kick_viewer',
+        platform: 'kick',
+        city: 'Denver',
+        state: 'CO',
+        country: 'US',
+      }),
+    });
+    expect(kickSub.status).toBe(201);
+    const publicMap = (await (
+      await app.request('/api/maps/invite_owner')
+    ).json()) as PublicMapPayload;
+    expect(publicMap.totals.platforms.kick).toBe(1);
 
     db.close();
   });
@@ -542,69 +599,6 @@ describe('ChatMap API', () => {
     db.close();
   });
 
-  it('supports Kick OAuth 2.1 + PKCE routes and Kick viewer platform counts', async () => {
-    // 1. Returns 501 when Kick credentials are missing
-    const unconfigured = createTestHarness();
-    const unconfiguredRes = await unconfigured.app.request('/api/auth/kick');
-    expect(unconfiguredRes.status).toBe(501);
-    unconfigured.db.close();
-
-    // 2. Redirects to Kick OAuth 2.1 authorize endpoint with PKCE S256 when configured
-    const { app, db } = createTestHarness({
-      KICK_CLIENT_ID: 'kick-client-123',
-      KICK_CLIENT_SECRET: 'kick-secret-456',
-    });
-
-    const authStart = await app.request('/api/auth/kick');
-    expect(authStart.status).toBe(302);
-    const location = authStart.headers.get('location') ?? '';
-    const authUrl = new URL(location);
-    expect(authUrl.origin + authUrl.pathname).toBe('https://id.kick.com/oauth/authorize');
-    expect(authUrl.searchParams.get('client_id')).toBe('kick-client-123');
-    expect(authUrl.searchParams.get('response_type')).toBe('code');
-    expect(authUrl.searchParams.get('scope')).toBe('user:read');
-    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
-    expect(authUrl.searchParams.get('code_challenge')).toBeTruthy();
-    expect(authUrl.searchParams.get('redirect_uri')).toBe(
-      'http://localhost:8787/api/auth/kick/callback',
-    );
-
-    // 3. Kick viewer submissions increment totals.platforms.kick
-    const ownerLogin = await app.request('/api/auth/dev-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'kick', login: 'kick_streamer' }),
-    });
-    const ownerCookie = extractSessionCookie(ownerLogin);
-
-    await app.request('/api/admin/kick_streamer/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
-      body: JSON.stringify({ requireApproval: false }),
-    });
-
-    const kickSub = await app.request('/api/maps/kick_streamer/submissions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.55' },
-      body: JSON.stringify({
-        viewerName: 'kick_viewer',
-        platform: 'kick',
-        city: 'Denver',
-        state: 'CO',
-        country: 'US',
-      }),
-    });
-    expect(kickSub.status).toBe(201);
-
-    const publicMap = (await (
-      await app.request('/api/maps/kick_streamer')
-    ).json()) as PublicMapPayload;
-    expect(publicMap.totals.viewers).toBe(1);
-    expect(publicMap.totals.platforms.kick).toBe(1);
-
-    db.close();
-  });
-
   it('allows updating user account profile and creating a personal map from /account', async () => {
     const { app, db } = createTestHarness();
 
@@ -613,8 +607,7 @@ describe('ChatMap API', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        provider: 'twitch',
-        login: 'only_mod',
+        username: 'only_mod',
         displayName: 'Mod One',
         createMap: false,
       }),
@@ -664,11 +657,17 @@ describe('ChatMap API', () => {
     });
     const ownerCookie = extractSessionCookie(ownerLogin);
 
-    // Verify new map defaults to maxPrecision='state'
+    // Verify new map defaults to maxPrecision='city' (City optional), then cap to 'state'
     const ov = (await (
       await app.request('/api/admin/nana_test/overview', { headers: { Cookie: ownerCookie } })
     ).json()) as AdminOverviewPayload;
-    expect(ov.streamer.maxPrecision).toBe('state');
+    expect(ov.streamer.maxPrecision).toBe('city');
+
+    await app.request('/api/admin/nana_test/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ maxPrecision: 'state' }),
+    });
 
     // Start live stream check-in session
     const startRes = await app.request('/api/admin/nana_test/sessions/start', {
@@ -984,6 +983,32 @@ describe('ChatMap API', () => {
     ).json()) as PublicMapPayload;
     expect(publicNow.totals.viewers).toBe(2);
     expect(publicNow.recentMilestones.length).toBeGreaterThan(0);
+
+    // Second multistream session/start without forceNew reuses active session cleanly
+    const repeatStart = await app.request('/api/bot/session/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ title: 'Kick Started 30s Later' }),
+    });
+    expect(repeatStart.status).toBe(200);
+    const repeatJson = (await repeatStart.json()) as {
+      alreadyLive: boolean;
+      session: { checkins: number };
+    };
+    expect(repeatJson.alreadyLive).toBe(true);
+    expect(repeatJson.session.checkins).toBe(2);
+
+    // Pollable milestone feed for TownCrier chat alerts
+    const milestonesFeed = (await (
+      await app.request('/api/bot/milestones', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      })
+    ).json()) as { milestones: Array<{ chatMessage: string }>; serverTime: string };
+    expect(milestonesFeed.milestones.length).toBeGreaterThan(0);
+    expect(milestonesFeed.milestones.some((m) => m.chatMessage.includes('Australia'))).toBe(true);
 
     const botStats = (await (
       await app.request('/api/bot/stats', {

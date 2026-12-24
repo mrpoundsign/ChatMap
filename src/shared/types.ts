@@ -1,4 +1,6 @@
-export type Platform = 'twitch' | 'youtube' | 'tiktok' | 'kick' | 'other';
+export type StreamPlatform = 'twitch' | 'youtube' | 'tiktok' | 'kick';
+
+export type Platform = StreamPlatform | 'other';
 
 export type SubmissionStatus = 'pending' | 'approved' | 'rejected';
 
@@ -40,6 +42,7 @@ export interface MapTheme {
   pinStyle: PinStyle;
   defaultView: MapViewPreset;
   clusterPins: boolean;
+  showPins: boolean;
   tiers: MapTier[];
 }
 
@@ -50,7 +53,7 @@ export type ViewerVisibility = 'anonymous' | 'private' | 'public';
 export type MapDataMode = 'all' | 'live';
 
 export interface ViewerHandleEntry {
-  platform: AuthProvider;
+  platform: StreamPlatform;
   handle: string;
 }
 
@@ -204,21 +207,17 @@ export interface SubmissionRow {
   reviewedBy: string | null;
 }
 
-export type AuthProvider = 'twitch' | 'youtube' | 'tiktok' | 'kick';
-
-export interface LinkedIdentity {
-  provider: AuthProvider;
-  providerUserId: string;
-  handle: string;
-  displayName: string;
-  avatarUrl: string;
-  linkedAt: string;
+export interface ModeratorInfo {
+  discordUsername: string;
+  addedAt: string;
 }
 
-export interface ModeratorInfo {
-  provider: AuthProvider;
-  handle: string;
-  addedAt: string;
+export interface ModInvitePreview {
+  valid: boolean;
+  slug: string;
+  mapTitle: string;
+  streamerDisplayName: string;
+  expiresAt: string;
 }
 
 export interface CustomDomainInfo {
@@ -248,7 +247,6 @@ export interface AdminOverviewPayload {
     needsPinAction: number;
   };
   moderators: ModeratorInfo[];
-  linkedIdentities: LinkedIdentity[];
   customDomain: CustomDomainInfo;
 }
 
@@ -261,8 +259,7 @@ export interface AuthStreamerSummary {
 }
 
 export interface DevUserSummary {
-  provider: AuthProvider;
-  handle: string;
+  username: string;
   displayName: string;
   slug: string;
 }
@@ -270,12 +267,12 @@ export interface DevUserSummary {
 export interface AuthSessionInfo {
   authenticated: boolean;
   devAuthEnabled: boolean;
-  configuredProviders: Record<AuthProvider, boolean>;
+  discordAuthConfigured: boolean;
   user: {
     id: string;
+    discordUsername: string;
     displayName: string;
     avatarUrl: string;
-    identities: LinkedIdentity[];
   } | null;
   accessibleMaps: AuthStreamerSummary[];
   devUsers?: DevUserSummary[];

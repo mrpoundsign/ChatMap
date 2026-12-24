@@ -410,6 +410,7 @@ export function FlatWorldMap({
           )}
 
           {/* Viewer Pins & Regional Clusters */}
+          {theme.showPins !== false && (
           <g>
             {renderedNodes.map((node) => {
               const { tier, index: tierIndex } = resolveTier(node.count, theme.tiers);
@@ -625,6 +626,7 @@ export function FlatWorldMap({
               );
             })}
           </g>
+          )}
         </g>
       </svg>
 
@@ -703,18 +705,36 @@ export function FlatWorldMap({
       )}
 
       {/* Legend */}
-      {!hideLegend && (
-        <div className="map-legend" aria-label="Pin count color legend">
-          {theme.tiers.map((tier) => (
-            <span key={tier.minCount} className="legend-item">
+      {!hideLegend && (theme.showPins !== false || theme.choroplethEnabled) && (
+        <div className="map-legend" aria-label="Map count legend">
+          {theme.showPins !== false ? (
+            theme.tiers.map((tier) => (
+              <span key={tier.minCount} className="legend-item">
+                <span
+                  className="color-swatch"
+                  style={{ backgroundColor: tier.color }}
+                  aria-hidden="true"
+                />
+                <span>{tier.label}</span>
+              </span>
+            ))
+          ) : (
+            <span className="legend-item">
+              <span>Lower count</span>
               <span
-                className="color-swatch"
-                style={{ backgroundColor: tier.color }}
                 aria-hidden="true"
+                style={{
+                  width: '72px',
+                  height: '10px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(255, 255, 255, 0.35)',
+                  background: `linear-gradient(90deg, ${theme.choroplethLowColor}, ${theme.choroplethHighColor})`,
+                  display: 'inline-block',
+                }}
               />
-              <span>{tier.label}</span>
+              <span>Higher count</span>
             </span>
-          ))}
+          )}
         </div>
       )}
     </div>

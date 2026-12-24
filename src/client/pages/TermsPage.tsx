@@ -103,10 +103,11 @@ export function TermsPage({ onNavigate }: TermsPageProps) {
                 used strictly for spam rate-limiting (never displayed publicly).
               </li>
               <li>
-                <strong>Streamers &amp; moderators:</strong> Signing in with Twitch, YouTube
-                (Google), TikTok, or Kick OAuth stores your platform user ID, handle, display name,
-                avatar URL, session token, map theme settings, and configured moderator handles or
-                custom domains.
+                <strong>Streamers &amp; moderators:</strong> Signing in with Discord OAuth (
+                <code>identify</code> and <code>email</code> scopes) checks that your Discord email
+                is verified without storing your email address, and stores your Discord user ID,
+                username, display name, avatar URL, session token, map theme settings, moderator
+                invites, and custom domains.
               </li>
             </ul>
           </section>
@@ -139,8 +140,8 @@ export function TermsPage({ onNavigate }: TermsPageProps) {
               5. Third-Party Services &amp; Warranty Disclaimer
             </h2>
             <p style={{ margin: 0 }}>
-              Depending on instance configuration, ChatMap may connect to Twitch, YouTube (Google),
-              TikTok, and Kick (OAuth sign-in), OpenStreetMap / Photon / Nominatim (geocoding), and
+              Depending on instance configuration, ChatMap may connect to Discord (OAuth sign-in
+              for streamers and moderators), OpenStreetMap / Photon / Nominatim (geocoding), and
               Cloudflare (hosting / custom hostnames). ChatMap is provided <strong>&ldquo;AS IS&rdquo;</strong>{' '}
               without warranty of any kind under the MIT License.
             </p>

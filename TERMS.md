@@ -15,7 +15,7 @@ ChatMap is an open-source, MIT-licensed web application (`https://github.com/mrp
 ## 2. Information Stored
 
 - **Viewer submissions:** The normalized location, privacy preference, optional linked platform usernames (`Twitch`, `Kick`, `YouTube`, `TikTok`), optional auto-check-in opt-in, live stream check-ins, and a one-way salted cryptographic hash of your IP address used strictly for spam rate-limiting (never shown publicly).
-- **Streamers & moderators:** When signing in with Twitch, YouTube (Google), TikTok, or Kick OAuth, ChatMap stores your platform user ID, handle, display name, avatar URL, session cookie token, map styling settings, and any moderator handles or custom domains you configure.
+- **Streamers & moderators:** When signing in with Discord OAuth (`identify` and `email` scopes), ChatMap checks that your Discord email is verified (without storing your email address) and stores your Discord user ID, username, display name, avatar URL, session cookie token, map styling settings, moderator invites, and custom domains you configure.
 
 ## 3. Moderation & Removal Rights
 
@@ -31,7 +31,7 @@ You agree not to:
 ## 5. Third-Party Services
 
 Depending on how an instance is configured, ChatMap may interact with:
-- **Twitch, YouTube (Google), TikTok, and Kick** (OAuth sign-in for streamers and moderators);
+- **Discord** (OAuth2 sign-in for streamers and moderators);
 - **OpenStreetMap / Photon / Nominatim** (public geocoding lookups for place coordinates);
 - **Cloudflare** (hosting, D1 storage, and optional Custom Hostname SSL provisioning).
 

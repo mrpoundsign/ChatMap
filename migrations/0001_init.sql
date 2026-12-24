@@ -1,21 +1,11 @@
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
+  discord_id TEXT UNIQUE NOT NULL,
+  discord_username TEXT NOT NULL,
   display_name TEXT NOT NULL,
   avatar_url TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS user_identities (
-  provider TEXT NOT NULL,
-  provider_user_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  handle TEXT NOT NULL,
-  display_name TEXT NOT NULL,
-  avatar_url TEXT NOT NULL DEFAULT '',
-  linked_at TEXT NOT NULL,
-  PRIMARY KEY (provider, provider_user_id),
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS streamers (
@@ -29,7 +19,7 @@ CREATE TABLE IF NOT EXISTS streamers (
   require_approval INTEGER NOT NULL DEFAULT 1,
   submissions_open INTEGER NOT NULL DEFAULT 1,
   physical_map_enabled INTEGER NOT NULL DEFAULT 0,
-  max_precision TEXT NOT NULL DEFAULT 'state',
+  max_precision TEXT NOT NULL DEFAULT 'city',
   milestone_delay_seconds INTEGER NOT NULL DEFAULT 30,
   bot_api_key_hash TEXT,
   bot_api_key_prefix TEXT,
@@ -46,10 +36,22 @@ CREATE TABLE IF NOT EXISTS streamers (
 
 CREATE TABLE IF NOT EXISTS moderators (
   streamer_id TEXT NOT NULL,
-  provider TEXT NOT NULL DEFAULT 'twitch',
-  handle TEXT NOT NULL,
+  discord_username TEXT NOT NULL,
+  user_id TEXT,
   added_at TEXT NOT NULL,
-  PRIMARY KEY (streamer_id, provider, handle),
+  PRIMARY KEY (streamer_id, discord_username),
+  FOREIGN KEY (streamer_id) REFERENCES streamers(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS mod_invites (
+  token_hash TEXT PRIMARY KEY,
+  streamer_id TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  used_by_user_id TEXT,
+  created_at TEXT NOT NULL,
   FOREIGN KEY (streamer_id) REFERENCES streamers(id) ON DELETE CASCADE
 );
 
@@ -63,9 +65,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS oauth_states (
   state TEXT PRIMARY KEY,
-  provider TEXT NOT NULL,
-  action TEXT NOT NULL DEFAULT 'login',
-  link_user_id TEXT,
   code_verifier TEXT,
   return_to TEXT NOT NULL,
   expires_at TEXT NOT NULL
@@ -163,29 +162,14 @@ CREATE TABLE IF NOT EXISTS physical_pins (
   FOREIGN KEY (place_key) REFERENCES places(place_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_identities_user
-  ON user_identities(user_id);
-
-CREATE INDEX IF NOT EXISTS idx_user_identities_lookup
-  ON user_identities(provider, handle);
-
-CREATE INDEX IF NOT EXISTS idx_submissions_streamer_status
-  ON submissions(streamer_id, status, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_submissions_rate
-  ON submissions(streamer_id, ip_hash, created_at);
-
-CREATE INDEX IF NOT EXISTS idx_streamers_custom_domain
-  ON streamers(custom_domain);
-
-CREATE INDEX IF NOT EXISTS idx_places_codes
-  ON places(country_code, state_code);
-
-CREATE INDEX IF NOT EXISTS idx_places_precision
-  ON places(precision);
-
 CREATE INDEX IF NOT EXISTS idx_moderators_lookup
-  ON moderators(provider, handle);
+  ON moderators(discord_username);
+
+CREATE INDEX IF NOT EXISTS idx_moderators_user
+  ON moderators(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_mod_invites_streamer
+  ON mod_invites(streamer_id, expires_at);
 
 CREATE INDEX IF NOT EXISTS idx_submissions_viewer_token
   ON submissions(streamer_id, viewer_token_hash);

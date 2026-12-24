@@ -16,26 +16,14 @@ async function seed() {
     await upsertPlace(db, p);
   }
 
-  // Primary demo user & streamer: cozy_stream (with Twitch + YouTube linked)
+  // Primary demo user & streamer: cozy_stream (Discord dev login)
   const cozyUserId = 'seed-user-cozy';
   const cozyStreamerId = 'seed-streamer-cozy';
   await db.run(
-    `INSERT INTO users (id, display_name, avatar_url, created_at, updated_at)
-     VALUES (?, 'CozyStreamer', '', ?, ?)
-     ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at`,
+    `INSERT INTO users (id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at)
+     VALUES (?, 'dev-discord-cozy_stream', 'cozy_stream', 'CozyStreamer', '', ?, ?)
+     ON CONFLICT(id) DO UPDATE SET discord_username = excluded.discord_username, display_name = excluded.display_name, updated_at = excluded.updated_at`,
     [cozyUserId, now, now],
-  );
-  await db.run(
-    `INSERT INTO user_identities (provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at)
-     VALUES ('twitch', 'dev-twitch-cozy_stream', ?, 'cozy_stream', 'CozyStreamer', '', ?)
-     ON CONFLICT(provider, provider_user_id) DO UPDATE SET handle = excluded.handle, user_id = excluded.user_id`,
-    [cozyUserId, now],
-  );
-  await db.run(
-    `INSERT INTO user_identities (provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at)
-     VALUES ('youtube', 'dev-youtube-cozy_stream_yt', ?, 'cozy_stream_yt', 'CozyStreamer YT', '', ?)
-     ON CONFLICT(provider, provider_user_id) DO UPDATE SET handle = excluded.handle, user_id = excluded.user_id`,
-    [cozyUserId, now],
   );
   await db.run(
     `INSERT INTO streamers (
@@ -62,11 +50,11 @@ async function seed() {
     ],
   );
 
-  // Moderator for cozy_stream (Twitch)
+  // Moderator for cozy_stream (Discord)
   await db.run(
-    `INSERT INTO moderators (streamer_id, provider, handle, added_at)
-     VALUES (?, 'twitch', ?, ?)
-     ON CONFLICT(streamer_id, provider, handle) DO NOTHING`,
+    `INSERT INTO moderators (streamer_id, discord_username, user_id, added_at)
+     VALUES (?, ?, NULL, ?)
+     ON CONFLICT(streamer_id, discord_username) DO NOTHING`,
     [cozyStreamerId, 'cozy_mod', now],
   );
 
@@ -74,16 +62,10 @@ async function seed() {
   const otherUserId = 'seed-user-other';
   const otherStreamerId = 'seed-streamer-other';
   await db.run(
-    `INSERT INTO users (id, display_name, avatar_url, created_at, updated_at)
-     VALUES (?, 'ArcadeStreamer', '', ?, ?)
-     ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at`,
+    `INSERT INTO users (id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at)
+     VALUES (?, 'dev-discord-other_streamer', 'other_streamer', 'ArcadeStreamer', '', ?, ?)
+     ON CONFLICT(id) DO UPDATE SET discord_username = excluded.discord_username, display_name = excluded.display_name, updated_at = excluded.updated_at`,
     [otherUserId, now, now],
-  );
-  await db.run(
-    `INSERT INTO user_identities (provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at)
-     VALUES ('twitch', 'dev-twitch-other_streamer', ?, 'other_streamer', 'ArcadeStreamer', '', ?)
-     ON CONFLICT(provider, provider_user_id) DO UPDATE SET handle = excluded.handle, user_id = excluded.user_id`,
-    [otherUserId, now],
   );
   await db.run(
     `INSERT INTO streamers (

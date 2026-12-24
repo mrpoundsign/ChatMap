@@ -4,15 +4,14 @@ import { DEFAULT_THEME, resolveTier, sanitizeTheme } from '../shared/themes.js';
 import type {
   AdminAnalyticsPayload,
   AdminOverviewPayload,
-  AuthProvider,
   AuthSessionInfo,
   AuthStreamerSummary,
   DevUserSummary,
-  LinkedIdentity,
   LocationPrecision,
   MapDataMode,
   MapTheme,
   MilestoneEvent,
+  ModInvitePreview,
   PhysicalPinRow,
   PhysicalPinStatus,
   PlaceAggregate,
@@ -44,12 +43,12 @@ import {
   searchPlaces,
 } from './geocode.js';
 import {
-  buildAuthorizeUrl,
-  exchangeOAuthCode,
-  getConfiguredProviders,
-  normalizeAuthProvider,
+  buildDiscordAuthorizeUrl,
+  exchangeDiscordOAuthCode,
+  isDiscordConfigured,
   normalizeHandle,
-  type OAuthProfile,
+  normalizeStreamPlatform,
+  type DiscordProfile,
 } from './oauth.js';
 
 const SESSION_COOKIE = 'chatmap_session';
@@ -88,26 +87,17 @@ interface StreamerRow extends Record<string, unknown> {
 
 interface UserRow extends Record<string, unknown> {
   id: string;
+  discord_id: string;
+  discord_username: string;
   display_name: string;
   avatar_url: string;
   created_at: string;
   updated_at: string;
 }
 
-interface IdentityRow extends Record<string, unknown> {
-  provider: string;
-  provider_user_id: string;
-  user_id: string;
-  handle: string;
-  display_name: string;
-  avatar_url: string;
-  linked_at: string;
-}
-
 interface SessionContext {
   sessionId: string;
   user: UserRow;
-  identities: LinkedIdentity[];
   actorLabel: string;
 }
 
@@ -239,7 +229,7 @@ function parseViewerHandles(input: unknown): ViewerHandleEntry[] {
   for (const item of input) {
     if (!item || typeof item !== 'object') continue;
     const raw = item as { platform?: unknown; handle?: unknown };
-    const platform = normalizeAuthProvider(raw.platform);
+    const platform = normalizeStreamPlatform(raw.platform);
     const handle = normalizeHandle(typeof raw.handle === 'string' ? raw.handle : '');
     if (!platform || handle.length < 2) continue;
     const key = `${platform}:${handle}`;
@@ -342,31 +332,6 @@ function escapeCsvCell(value: string | number): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-async function getUserIdentities(
-  db: SqlDb,
-  userId: string,
-): Promise<LinkedIdentity[]> {
-  const rows = await db.all<IdentityRow>(
-    `SELECT provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at
-     FROM user_identities WHERE user_id = ? ORDER BY linked_at ASC`,
-    [userId],
-  );
-  const out: LinkedIdentity[] = [];
-  for (const r of rows) {
-    const provider = normalizeAuthProvider(r.provider);
-    if (!provider) continue;
-    out.push({
-      provider,
-      providerUserId: r.provider_user_id,
-      handle: r.handle,
-      displayName: r.display_name,
-      avatarUrl: r.avatar_url,
-      linkedAt: r.linked_at,
-    });
-  }
-  return out;
-}
-
 async function getSession(c: Context, db: SqlDb): Promise<SessionContext | null> {
   const token = getCookie(c, SESSION_COOKIE);
   if (!token) return null;
@@ -380,14 +345,16 @@ async function getSession(c: Context, db: SqlDb): Promise<SessionContext | null>
     return null;
   }
   const user = await db.first<UserRow>(
-    `SELECT id, display_name, avatar_url, created_at, updated_at FROM users WHERE id = ?`,
+    `SELECT id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at
+     FROM users WHERE id = ?`,
     [session.user_id],
   );
   if (!user) return null;
-  const identities = await getUserIdentities(db, user.id);
-  const primary = identities[0];
-  const actorLabel = primary ? `${primary.provider}:${primary.handle}` : user.display_name;
-  return { sessionId: session.id, user, identities, actorLabel };
+  return {
+    sessionId: session.id,
+    user,
+    actorLabel: `discord:${user.discord_username || user.display_name}`,
+  };
 }
 
 async function ensureStreamerForUser(
@@ -426,7 +393,7 @@ async function ensureStreamerForUser(
       max_precision, milestone_delay_seconds, bot_api_key_hash, bot_api_key_prefix,
       theme_json, custom_domain, cf_hostname_id, custom_domain_status,
       custom_domain_txt_name, custom_domain_txt_value, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 1, 0, 'state', 30, NULL, NULL, ?, NULL, NULL, 'none', NULL, NULL, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 1, 0, 'city', 30, NULL, NULL, ?, NULL, NULL, 'none', NULL, NULL, ?, ?)`,
     [
       id,
       user.id,
@@ -443,65 +410,65 @@ async function ensureStreamerForUser(
   return (await db.first<StreamerRow>(`SELECT * FROM streamers WHERE id = ?`, [id]))!;
 }
 
-async function upsertUserForIdentity(
+async function upsertUserForDiscord(
   db: SqlDb,
-  profile: OAuthProfile,
+  profile: DiscordProfile,
   opts?: { createMapIfMissing?: boolean },
 ): Promise<{ user: UserRow; streamer: StreamerRow | null }> {
   const now = new Date().toISOString();
-  const existingIdentity = await db.first<IdentityRow>(
-    `SELECT provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at
-     FROM user_identities WHERE provider = ? AND provider_user_id = ?`,
-    [profile.provider, profile.providerUserId],
+  const existing = await db.first<UserRow>(
+    `SELECT id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at
+     FROM users WHERE discord_id = ?`,
+    [profile.discordId],
   );
 
-  let user: UserRow | null = null;
-  if (existingIdentity) {
+  let user: UserRow;
+  if (existing) {
     await db.run(
-      `UPDATE user_identities
-       SET handle = ?, display_name = ?, avatar_url = ?
-       WHERE provider = ? AND provider_user_id = ?`,
-      [
-        profile.handle,
-        profile.displayName,
-        profile.avatarUrl,
-        profile.provider,
-        profile.providerUserId,
-      ],
-    );
-    await db.run(
-      `UPDATE users SET display_name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), updated_at = ?
+      `UPDATE users
+       SET discord_username = ?, display_name = ?,
+           avatar_url = COALESCE(NULLIF(?, ''), avatar_url), updated_at = ?
        WHERE id = ?`,
-      [profile.displayName, profile.avatarUrl, now, existingIdentity.user_id],
-    );
-    user = await db.first<UserRow>(`SELECT * FROM users WHERE id = ?`, [
-      existingIdentity.user_id,
-    ]);
-  }
-
-  if (!user) {
-    const userId = crypto.randomUUID();
-    await db.run(
-      `INSERT INTO users (id, display_name, avatar_url, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [userId, profile.displayName, profile.avatarUrl, now, now],
-    );
-    await db.run(
-      `INSERT INTO user_identities (
-        provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
-        profile.provider,
-        profile.providerUserId,
-        userId,
-        profile.handle,
+        profile.username,
         profile.displayName,
         profile.avatarUrl,
         now,
+        existing.id,
       ],
     );
-    user = (await db.first<UserRow>(`SELECT * FROM users WHERE id = ?`, [userId]))!;
+    user = (await db.first<UserRow>(
+      `SELECT id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at
+       FROM users WHERE id = ?`,
+      [existing.id],
+    ))!;
+  } else {
+    const userId = crypto.randomUUID();
+    await db.run(
+      `INSERT INTO users (id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        userId,
+        profile.discordId,
+        profile.username,
+        profile.displayName,
+        profile.avatarUrl,
+        now,
+        now,
+      ],
+    );
+    user = (await db.first<UserRow>(
+      `SELECT id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at
+       FROM users WHERE id = ?`,
+      [userId],
+    ))!;
   }
+
+  // Link user_id onto any pending moderator invites added by Discord username
+  await db.run(
+    `UPDATE moderators SET user_id = ? WHERE discord_username = ? AND user_id IS NULL`,
+    [user.id, profile.username.toLowerCase()],
+  );
 
   let streamer = await db.first<StreamerRow>(
     `SELECT * FROM streamers WHERE owner_user_id = ?`,
@@ -509,11 +476,11 @@ async function upsertUserForIdentity(
   );
   if (!streamer && opts?.createMapIfMissing !== false) {
     const isModSomewhere = await db.first(
-      `SELECT streamer_id FROM moderators WHERE provider = ? AND handle = ?`,
-      [profile.provider, profile.handle],
+      `SELECT streamer_id FROM moderators WHERE user_id = ? OR discord_username = ?`,
+      [user.id, profile.username.toLowerCase()],
     );
     if (!isModSomewhere) {
-      streamer = await ensureStreamerForUser(db, user, profile.handle);
+      streamer = await ensureStreamerForUser(db, user, profile.username);
     }
   }
 
@@ -566,14 +533,13 @@ async function authorizeStreamerAccess(
   if (streamer.owner_user_id === session.user.id) {
     return { ok: true, session, streamer, role: 'owner' };
   }
-  for (const id of session.identities) {
-    const mod = await db.first(
-      `SELECT handle FROM moderators WHERE streamer_id = ? AND provider = ? AND handle = ?`,
-      [streamer.id, id.provider, id.handle.toLowerCase()],
-    );
-    if (mod) {
-      return { ok: true, session, streamer, role: 'moderator' };
-    }
+  const mod = await db.first(
+    `SELECT discord_username FROM moderators
+     WHERE streamer_id = ? AND (user_id = ? OR discord_username = ?)`,
+    [streamer.id, session.user.id, session.user.discord_username.toLowerCase()],
+  );
+  if (mod) {
+    return { ok: true, session, streamer, role: 'moderator' };
   }
   return { ok: false, status: 403, error: 'Forbidden' };
 }
@@ -599,7 +565,7 @@ async function fetchHandlesBySubmissionIds(
       slice,
     );
     for (const r of rows) {
-      const provider = normalizeAuthProvider(r.platform);
+      const provider = normalizeStreamPlatform(r.platform);
       if (!provider) continue;
       const list = map.get(r.submission_id) ?? [];
       list.push({ platform: provider, handle: r.handle });
@@ -932,25 +898,22 @@ export function createApp(
     const env = getEnv(c);
     const session = await getSession(c, db);
     const devAuthEnabled = env.DEV_AUTH === 'true';
-    const configuredProviders = getConfiguredProviders(env);
+    const discordAuthConfigured = isDiscordConfigured(env);
 
     let devUsers: DevUserSummary[] | undefined;
     if (devAuthEnabled) {
       const rows = await db.all<{
         slug: string;
         display_name: string;
-        provider: string | null;
-        handle: string | null;
+        discord_username: string | null;
       }>(
-        `SELECT s.slug, s.display_name,
-                (SELECT ui.provider FROM user_identities ui WHERE ui.user_id = s.owner_user_id ORDER BY ui.linked_at ASC LIMIT 1) AS provider,
-                (SELECT ui.handle FROM user_identities ui WHERE ui.user_id = s.owner_user_id ORDER BY ui.linked_at ASC LIMIT 1) AS handle
+        `SELECT s.slug, s.display_name, u.discord_username
          FROM streamers s
+         JOIN users u ON u.id = s.owner_user_id
          ORDER BY s.created_at ASC`,
       );
       devUsers = rows.map((u) => ({
-        provider: normalizeAuthProvider(u.provider) ?? 'twitch',
-        handle: u.handle || u.slug,
+        username: u.discord_username || u.slug,
         displayName: u.display_name,
         slug: u.slug,
       }));
@@ -960,7 +923,7 @@ export function createApp(
       return c.json<AuthSessionInfo>({
         authenticated: false,
         devAuthEnabled,
-        configuredProviders,
+        discordAuthConfigured,
         user: null,
         accessibleMaps: [],
         ...(devUsers ? { devUsers } : {}),
@@ -972,17 +935,13 @@ export function createApp(
       [session.user.id],
     );
 
-    const modded: StreamerRow[] = [];
-    for (const id of session.identities) {
-      const rows = await db.all<StreamerRow>(
-        `SELECT s.slug, s.display_name, s.avatar_url, s.map_title
-         FROM streamers s
-         JOIN moderators m ON m.streamer_id = s.id
-         WHERE m.provider = ? AND m.handle = ?`,
-        [id.provider, id.handle.toLowerCase()],
-      );
-      modded.push(...rows);
-    }
+    const modded = await db.all<StreamerRow>(
+      `SELECT s.slug, s.display_name, s.avatar_url, s.map_title
+       FROM streamers s
+       JOIN moderators m ON m.streamer_id = s.id
+       WHERE m.user_id = ? OR m.discord_username = ?`,
+      [session.user.id, session.user.discord_username.toLowerCase()],
+    );
 
     const seen = new Set<string>();
     const accessibleMaps: AuthStreamerSummary[] = [];
@@ -1011,12 +970,12 @@ export function createApp(
     return c.json<AuthSessionInfo>({
       authenticated: true,
       devAuthEnabled,
-      configuredProviders,
+      discordAuthConfigured,
       user: {
         id: session.user.id,
+        discordUsername: session.user.discord_username,
         displayName: session.user.display_name,
         avatarUrl: session.user.avatar_url,
-        identities: session.identities,
       },
       accessibleMaps,
       ...(devUsers ? { devUsers } : {}),
@@ -1031,139 +990,39 @@ export function createApp(
     }
     const db = getDb(c);
     const body = (await c.req.json().catch(() => ({}))) as {
+      username?: string;
       login?: string;
-      provider?: string;
       displayName?: string;
       createMap?: boolean;
     };
-    const provider = normalizeAuthProvider(body.provider) ?? 'twitch';
-    const handle = normalizeHandle(body.login || 'cozy_stream');
-    if (!handle || handle.length < 2) {
-      return c.json({ error: 'Invalid handle' }, 400);
+    const username = normalizeHandle(body.username || body.login || 'cozy_stream');
+    if (!username || username.length < 2) {
+      return c.json({ error: 'Invalid Discord username' }, 400);
     }
 
-    const existingIdentity = await db.first<IdentityRow>(
-      `SELECT * FROM user_identities WHERE provider = ? AND handle = ?`,
-      [provider, handle],
+    const existing = await db.first<UserRow>(
+      `SELECT id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at
+       FROM users WHERE discord_username = ?`,
+      [username],
     );
-    const providerUserId = existingIdentity?.provider_user_id ?? `dev-${provider}-${handle}`;
+    const discordId = existing?.discord_id ?? `dev-discord-${username}`;
     const displayName =
-      existingIdentity?.display_name || body.displayName?.trim() || handle;
+      existing?.display_name || body.displayName?.trim() || username;
 
-    const { user } = await upsertUserForIdentity(
+    const { user } = await upsertUserForDiscord(
       db,
       {
-        provider,
-        providerUserId,
-        handle,
+        discordId,
+        username,
         displayName,
-        avatarUrl: existingIdentity?.avatar_url || '',
+        avatarUrl: existing?.avatar_url || '',
+        verified: true,
       },
       { createMapIfMissing: body.createMap !== false },
     );
 
     await createSessionForUser(c, db, env, user.id);
-    return c.json({ ok: true, provider, handle });
-  });
-
-  // Local dev account linking (strictly disabled unless DEV_AUTH=true)
-  app.post('/api/auth/dev-link', async (c) => {
-    const env = getEnv(c);
-    if (env.DEV_AUTH !== 'true') {
-      return c.json({ error: 'Dev auth is disabled' }, 403);
-    }
-    const db = getDb(c);
-    const session = await getSession(c, db);
-    if (!session) {
-      return c.json({ error: 'Authentication required' }, 401);
-    }
-
-    const body = (await c.req.json().catch(() => ({}))) as {
-      provider?: string;
-      handle?: string;
-      displayName?: string;
-    };
-    const provider = normalizeAuthProvider(body.provider);
-    if (!provider) {
-      return c.json({ error: 'Unsupported platform' }, 400);
-    }
-    const handle = normalizeHandle(body.handle ?? '');
-    if (!handle || handle.length < 2) {
-      return c.json({ error: 'Enter a valid platform handle' }, 400);
-    }
-
-    const providerUserId = `dev-${provider}-${handle}`;
-    const conflict = await db.first<IdentityRow>(
-      `SELECT user_id FROM user_identities WHERE (provider = ? AND provider_user_id = ?) OR (provider = ? AND handle = ?)`,
-      [provider, providerUserId, provider, handle],
-    );
-    if (conflict && conflict.user_id !== session.user.id) {
-      return c.json(
-        { error: 'That platform account is already linked to a different ChatMap user' },
-        409,
-      );
-    }
-
-    const now = new Date().toISOString();
-    await db.run(
-      `INSERT INTO user_identities (
-        provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at
-      ) VALUES (?, ?, ?, ?, ?, '', ?)
-      ON CONFLICT(provider, provider_user_id) DO UPDATE SET
-        handle = excluded.handle,
-        display_name = excluded.display_name,
-        linked_at = excluded.linked_at`,
-      [
-        provider,
-        providerUserId,
-        session.user.id,
-        handle,
-        body.displayName?.trim() || handle,
-        now,
-      ],
-    );
-
-    return c.json({ ok: true, provider, handle });
-  });
-
-  // Unlink one of the user's connected platforms or specific account (must keep at least 1)
-  app.delete('/api/auth/identities/:provider', async (c) => {
-    const db = getDb(c);
-    const session = await getSession(c, db);
-    if (!session) {
-      return c.json({ error: 'Authentication required' }, 401);
-    }
-    const provider = normalizeAuthProvider(c.req.param('provider'));
-    if (!provider) {
-      return c.json({ error: 'Unsupported platform' }, 400);
-    }
-    const providerUserId = c.req.query('providerUserId')?.trim();
-    const matches = session.identities.filter((id) =>
-      providerUserId
-        ? id.provider === provider && id.providerUserId === providerUserId
-        : id.provider === provider,
-    );
-    if (matches.length === 0) {
-      return c.json({ error: 'Platform not linked' }, 404);
-    }
-    if (session.identities.length - matches.length < 1) {
-      return c.json(
-        { error: 'You must keep at least one connected platform to sign in' },
-        400,
-      );
-    }
-    if (providerUserId) {
-      await db.run(
-        `DELETE FROM user_identities WHERE user_id = ? AND provider = ? AND provider_user_id = ?`,
-        [session.user.id, provider, providerUserId],
-      );
-    } else {
-      await db.run(
-        `DELETE FROM user_identities WHERE user_id = ? AND provider = ?`,
-        [session.user.id, provider],
-      );
-    }
-    return c.json({ ok: true });
+    return c.json({ ok: true, username });
   });
 
   // Update signed-in user's account profile
@@ -1203,7 +1062,7 @@ export function createApp(
       return c.json({ ok: true, slug: existing.slug }, 200);
     }
     const preferredHandle =
-      session.identities[0]?.handle || session.user.display_name;
+      session.user.discord_username || session.user.display_name;
     const created = await ensureStreamerForUser(db, session.user, preferredHandle);
     return c.json({ ok: true, slug: created.slug }, 201);
   });
@@ -1218,27 +1077,12 @@ export function createApp(
     return c.json({ ok: true });
   });
 
-  // Unified multi-platform OAuth start (login or link)
-  app.get('/api/auth/:provider', async (c) => {
+  // Discord OAuth2 + PKCE start
+  app.get('/api/auth/discord', async (c) => {
     const env = getEnv(c);
     const db = getDb(c);
-    const provider = normalizeAuthProvider(c.req.param('provider'));
-    if (!provider) {
-      return c.json({ error: 'Unsupported OAuth provider' }, 404);
-    }
-    const configured = getConfiguredProviders(env);
-    if (!configured[provider]) {
-      return c.json({ error: `${provider} OAuth is not configured on this server` }, 501);
-    }
-
-    const action = c.req.query('action') === 'link' ? 'link' : 'login';
-    let linkUserId: string | null = null;
-    if (action === 'link') {
-      const session = await getSession(c, db);
-      if (!session) {
-        return c.json({ error: 'Sign in first before linking another platform' }, 401);
-      }
-      linkUserId = session.user.id;
+    if (!isDiscordConfigured(env)) {
+      return c.json({ error: 'Discord OAuth is not configured on this server' }, 501);
     }
 
     const state = randomToken(20);
@@ -1249,13 +1093,13 @@ export function createApp(
     const expiresAt = new Date(Date.now() + 1000 * 60 * 10).toISOString();
 
     await db.run(
-      `INSERT INTO oauth_states (state, provider, action, link_user_id, code_verifier, return_to, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [state, provider, action, linkUserId, codeVerifier, returnTo, expiresAt],
+      `INSERT INTO oauth_states (state, code_verifier, return_to, expires_at)
+       VALUES (?, ?, ?, ?)`,
+      [state, codeVerifier, returnTo, expiresAt],
     );
 
-    const redirectUri = `${getPublicBaseUrl(c, env)}/api/auth/${provider}/callback`;
-    const authUrl = buildAuthorizeUrl(provider, env, {
+    const redirectUri = `${getPublicBaseUrl(c, env)}/api/auth/discord/callback`;
+    const authUrl = buildDiscordAuthorizeUrl(env, {
       redirectUri,
       state,
       codeChallenge,
@@ -1263,17 +1107,12 @@ export function createApp(
     return c.redirect(authUrl);
   });
 
-  // Unified multi-platform OAuth callback
-  app.get('/api/auth/:provider/callback', async (c) => {
+  // Discord OAuth2 callback
+  app.get('/api/auth/discord/callback', async (c) => {
     const env = getEnv(c);
     const db = getDb(c);
-    const provider = normalizeAuthProvider(c.req.param('provider'));
-    if (!provider) {
-      return c.text('Unsupported OAuth provider', 404);
-    }
-    const configured = getConfiguredProviders(env);
-    if (!configured[provider]) {
-      return c.text(`${provider} OAuth is not configured`, 501);
+    if (!isDiscordConfigured(env)) {
+      return c.text('Discord OAuth is not configured', 501);
     }
 
     const code = c.req.query('code');
@@ -1284,18 +1123,15 @@ export function createApp(
 
     const savedState = await db.first<{
       state: string;
-      provider: string;
-      action: string;
-      link_user_id: string | null;
       code_verifier: string | null;
       return_to: string;
       expires_at: string;
     }>(
-      `SELECT state, provider, action, link_user_id, code_verifier, return_to, expires_at
+      `SELECT state, code_verifier, return_to, expires_at
        FROM oauth_states WHERE state = ?`,
       [state],
     );
-    if (!savedState || savedState.provider !== provider) {
+    if (!savedState) {
       return c.text('Invalid OAuth state', 400);
     }
     await db.run(`DELETE FROM oauth_states WHERE state = ?`, [state]);
@@ -1303,63 +1139,29 @@ export function createApp(
       return c.text('Expired OAuth state', 400);
     }
 
-    const redirectUri = `${getPublicBaseUrl(c, env)}/api/auth/${provider}/callback`;
-    let profile: OAuthProfile;
+    const redirectUri = `${getPublicBaseUrl(c, env)}/api/auth/discord/callback`;
+    let profile: DiscordProfile;
     try {
-      profile = await exchangeOAuthCode(provider, env, {
+      profile = await exchangeDiscordOAuthCode(env, {
         code,
         redirectUri,
         codeVerifier: savedState.code_verifier,
       });
     } catch (err) {
       return c.text(
-        err instanceof Error ? err.message : 'OAuth exchange failed',
+        err instanceof Error ? err.message : 'Discord OAuth exchange failed',
         502,
       );
     }
 
-    if (savedState.action === 'link' && savedState.link_user_id) {
-      const returnTo =
-        savedState.return_to && savedState.return_to !== '/'
-          ? savedState.return_to
-          : '/account';
-      const sep = returnTo.includes('?') ? '&' : '?';
-
-      const existing = await db.first<IdentityRow>(
-        `SELECT user_id FROM user_identities WHERE provider = ? AND provider_user_id = ?`,
-        [profile.provider, profile.providerUserId],
+    if (!profile.verified) {
+      return c.text(
+        'Your Discord account must have a verified email address to sign in to ChatMap.',
+        403,
       );
-      if (existing && existing.user_id !== savedState.link_user_id) {
-        return c.redirect(
-          `${returnTo}${sep}error=${encodeURIComponent(
-            'That platform account is already linked to another ChatMap account.',
-          )}`,
-        );
-      }
-      const now = new Date().toISOString();
-      await db.run(
-        `INSERT INTO user_identities (
-          provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(provider, provider_user_id) DO UPDATE SET
-          handle = excluded.handle,
-          display_name = excluded.display_name,
-          avatar_url = excluded.avatar_url,
-          linked_at = excluded.linked_at`,
-        [
-          profile.provider,
-          profile.providerUserId,
-          savedState.link_user_id,
-          profile.handle,
-          profile.displayName,
-          profile.avatarUrl,
-          now,
-        ],
-      );
-      return c.redirect(`${returnTo}${sep}linked=${encodeURIComponent(profile.provider)}`);
     }
 
-    const { user, streamer } = await upsertUserForIdentity(db, profile, {
+    const { user, streamer } = await upsertUserForDiscord(db, profile, {
       createMapIfMissing: true,
     });
     await createSessionForUser(c, db, env, user.id);
@@ -1371,6 +1173,95 @@ export function createApp(
           ? `/m/${streamer.slug}/admin`
           : '/';
     return c.redirect(target);
+  });
+
+  // Public moderator invite preview & acceptance
+  app.get('/api/invites/:token', async (c) => {
+    const db = getDb(c);
+    const token = c.req.param('token').trim();
+    if (!token) return c.json({ error: 'Invalid invite token' }, 400);
+    const tokenHash = await sha256Hex(token);
+    const row = await db.first<{
+      streamer_id: string;
+      expires_at: string;
+      used_at: string | null;
+      slug: string;
+      map_title: string;
+      display_name: string;
+    }>(
+      `SELECT mi.streamer_id, mi.expires_at, mi.used_at,
+              s.slug, s.map_title, s.display_name
+       FROM mod_invites mi
+       JOIN streamers s ON s.id = mi.streamer_id
+       WHERE mi.token_hash = ?`,
+      [tokenHash],
+    );
+    if (!row) {
+      return c.json({ error: 'Moderator invite link not found' }, 404);
+    }
+    if (row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      return c.json({ error: 'This moderator invite link has expired or already been used' }, 410);
+    }
+    const payload: ModInvitePreview = {
+      valid: true,
+      slug: row.slug,
+      mapTitle: row.map_title,
+      streamerDisplayName: row.display_name,
+      expiresAt: row.expires_at,
+    };
+    return c.json(payload);
+  });
+
+  app.post('/api/invites/:token/accept', async (c) => {
+    const db = getDb(c);
+    const session = await getSession(c, db);
+    if (!session) {
+      return c.json({ error: 'Sign in with Discord first to accept this invite' }, 401);
+    }
+    const token = c.req.param('token').trim();
+    if (!token) return c.json({ error: 'Invalid invite token' }, 400);
+    const tokenHash = await sha256Hex(token);
+    const invite = await db.first<{
+      streamer_id: string;
+      expires_at: string;
+      used_at: string | null;
+      slug: string;
+      owner_user_id: string;
+    }>(
+      `SELECT mi.streamer_id, mi.expires_at, mi.used_at, s.slug, s.owner_user_id
+       FROM mod_invites mi
+       JOIN streamers s ON s.id = mi.streamer_id
+       WHERE mi.token_hash = ?`,
+      [tokenHash],
+    );
+    if (!invite) {
+      return c.json({ error: 'Moderator invite link not found' }, 404);
+    }
+    if (invite.used_at || new Date(invite.expires_at).getTime() <= Date.now()) {
+      return c.json({ error: 'This moderator invite link has expired or already been used' }, 410);
+    }
+
+    const now = new Date().toISOString();
+    await db.run(
+      `UPDATE mod_invites SET used_at = ?, used_by_user_id = ? WHERE token_hash = ?`,
+      [now, session.user.id, tokenHash],
+    );
+
+    if (invite.owner_user_id === session.user.id) {
+      return c.json({ ok: true, slug: invite.slug, role: 'owner' });
+    }
+
+    const usernameLower =
+      session.user.discord_username.toLowerCase() || `user_${session.user.id.slice(0, 8)}`;
+    await db.run(
+      `INSERT INTO moderators (streamer_id, discord_username, user_id, added_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(streamer_id, discord_username) DO UPDATE SET
+         user_id = excluded.user_id`,
+      [invite.streamer_id, usernameLower, session.user.id, now],
+    );
+
+    return c.json({ ok: true, slug: invite.slug, role: 'moderator' });
   });
 
   // Geocode autocomplete
@@ -1550,7 +1441,7 @@ export function createApp(
       handles = parseViewerHandles(body.handles);
       viewerName = (body.viewerName ?? '').trim().slice(0, 48);
       if (handles.length === 0 && viewerName) {
-        const authProv = normalizeAuthProvider(platform);
+        const authProv = normalizeStreamPlatform(platform);
         const clean = normalizeHandle(viewerName);
         if (authProv && clean.length >= 2) {
           handles = [{ platform: authProv, handle: clean }];
@@ -2025,17 +1916,20 @@ export function createApp(
       }
     }
 
-    const moderators = await db.all<{ provider: string; handle: string; added_at: string }>(
-      `SELECT provider, handle, added_at FROM moderators WHERE streamer_id = ? ORDER BY added_at ASC`,
+    const moderators = await db.all<{ discord_username: string; added_at: string }>(
+      `SELECT discord_username, added_at FROM moderators WHERE streamer_id = ? ORDER BY added_at ASC`,
       [streamer.id],
     );
-    const ownerIdentities = await getUserIdentities(db, streamer.owner_user_id);
+    const ownerRow = await db.first<{ discord_username: string }>(
+      `SELECT discord_username FROM users WHERE id = ?`,
+      [streamer.owner_user_id],
+    );
     const liveSession = await getLiveSession(db, streamer.id);
 
     const payload: AdminOverviewPayload = {
       streamer: {
         slug: streamer.slug,
-        ownerHandle: ownerIdentities[0]?.handle || streamer.slug,
+        ownerHandle: ownerRow?.discord_username || streamer.slug,
         displayName: streamer.display_name,
         avatarUrl: streamer.avatar_url,
         mapTitle: streamer.map_title,
@@ -2058,11 +1952,9 @@ export function createApp(
         needsPinAction,
       },
       moderators: moderators.map((m) => ({
-        provider: normalizeAuthProvider(m.provider) ?? 'twitch',
-        handle: m.handle,
+        discordUsername: m.discord_username,
         addedAt: m.added_at,
       })),
-      linkedIdentities: auth.session.identities,
       customDomain: {
         domain: streamer.custom_domain,
         cfHostnameId: streamer.cf_hostname_id,
@@ -2530,7 +2422,7 @@ export function createApp(
     return c.json({ ok: true, slug: nextSlug });
   });
 
-  // Owner-only moderator management
+  // Owner-only moderator management (Discord username + 1-click Mod Invite Links)
   app.post('/api/admin/:slug/moderators', async (c) => {
     const db = getDb(c);
     const auth = await authorizeStreamerAccess(c, db, c.req.param('slug'));
@@ -2540,31 +2432,40 @@ export function createApp(
     }
 
     const body = (await c.req.json().catch(() => null)) as {
-      provider?: string;
+      discordUsername?: string;
       handle?: string;
     } | null;
-    const provider: AuthProvider = normalizeAuthProvider(body?.provider) ?? 'twitch';
-    const handle = normalizeHandle(body?.handle ?? '');
-    if (handle.length < 2 || handle.length > 40) {
-      return c.json({ error: 'Enter a valid platform username/handle' }, 400);
-    }
-    const isOwnerIdentity = auth.session.identities.some(
-      (id) => id.provider === provider && id.handle.toLowerCase() === handle,
+    const discordUsername = normalizeHandle(
+      body?.discordUsername ?? body?.handle ?? '',
     );
-    if (isOwnerIdentity) {
+    if (discordUsername.length < 2 || discordUsername.length > 40) {
+      return c.json({ error: 'Enter a valid Discord username' }, 400);
+    }
+    if (auth.session.user.discord_username.toLowerCase() === discordUsername) {
       return c.json({ error: 'Channel owner already has full access' }, 400);
     }
 
-    await db.run(
-      `INSERT INTO moderators (streamer_id, provider, handle, added_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(streamer_id, provider, handle) DO NOTHING`,
-      [auth.streamer.id, provider, handle, new Date().toISOString()],
+    const existingUser = await db.first<{ id: string }>(
+      `SELECT id FROM users WHERE discord_username = ?`,
+      [discordUsername],
     );
-    return c.json({ ok: true, provider, handle }, 201);
+
+    await db.run(
+      `INSERT INTO moderators (streamer_id, discord_username, user_id, added_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(streamer_id, discord_username) DO UPDATE SET
+         user_id = COALESCE(excluded.user_id, moderators.user_id)`,
+      [
+        auth.streamer.id,
+        discordUsername,
+        existingUser?.id ?? null,
+        new Date().toISOString(),
+      ],
+    );
+    return c.json({ ok: true, discordUsername }, 201);
   });
 
-  app.delete('/api/admin/:slug/moderators/:provider/:handle', async (c) => {
+  app.delete('/api/admin/:slug/moderators/:username', async (c) => {
     const db = getDb(c);
     const auth = await authorizeStreamerAccess(c, db, c.req.param('slug'));
     if (!auth.ok) return c.json({ error: auth.error }, auth.status);
@@ -2572,13 +2473,36 @@ export function createApp(
       return c.json({ error: 'Only the channel owner can manage moderators' }, 403);
     }
 
-    const provider = normalizeAuthProvider(c.req.param('provider')) ?? 'twitch';
-    const handle = normalizeHandle(c.req.param('handle'));
+    const discordUsername = normalizeHandle(c.req.param('username'));
     await db.run(
-      `DELETE FROM moderators WHERE streamer_id = ? AND provider = ? AND handle = ?`,
-      [auth.streamer.id, provider, handle],
+      `DELETE FROM moderators WHERE streamer_id = ? AND discord_username = ?`,
+      [auth.streamer.id, discordUsername],
     );
     return c.json({ ok: true });
+  });
+
+  app.post('/api/admin/:slug/mod-invites', async (c) => {
+    const db = getDb(c);
+    const env = getEnv(c);
+    const auth = await authorizeStreamerAccess(c, db, c.req.param('slug'));
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+    if (auth.role !== 'owner') {
+      return c.json({ error: 'Only the channel owner can create moderator invites' }, 403);
+    }
+
+    const token = `cm_inv_${randomToken(20)}`;
+    const tokenHash = await sha256Hex(token);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    await db.run(
+      `INSERT INTO mod_invites (token_hash, streamer_id, created_by, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [tokenHash, auth.streamer.id, auth.session.user.id, expiresAt, now.toISOString()],
+    );
+
+    const inviteUrl = `${getPublicBaseUrl(c, env)}/invite/${token}`;
+    return c.json({ ok: true, token, inviteUrl, expiresAt }, 201);
   });
 
   // Owner-only custom domain management
@@ -2968,9 +2892,60 @@ export function createApp(
     const db = getDb(c);
     const streamer = await authenticateBotKey(c, db);
     if (!streamer) return c.json({ error: 'Invalid or missing bot API key' }, 401);
-    const body = (await c.req.json().catch(() => ({}))) as { title?: string };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      forceNew?: boolean;
+    };
+    if (!body.forceNew) {
+      const existing = await getLiveSession(db, streamer.id);
+      if (existing) {
+        return c.json({ ok: true, alreadyLive: true, session: existing }, 200);
+      }
+    }
     const session = await startStreamSession(db, streamer, body.title ?? '');
-    return c.json({ ok: true, session }, 201);
+    return c.json({ ok: true, alreadyLive: false, session }, 201);
+  });
+
+  app.get('/api/bot/milestones', async (c) => {
+    const db = getDb(c);
+    const streamer = await authenticateBotKey(c, db);
+    if (!streamer) return c.json({ error: 'Invalid or missing bot API key' }, 401);
+
+    const nowIso = new Date().toISOString();
+    const sinceRaw = c.req.query('since')?.trim();
+    const sinceIso =
+      sinceRaw && !Number.isNaN(Date.parse(sinceRaw))
+        ? new Date(Date.parse(sinceRaw)).toISOString()
+        : new Date(Date.now() - 15 * 60 * 1000).toISOString();
+
+    const rows = await db.all<{
+      id: string;
+      kind: string;
+      label: string;
+      detail: string;
+      visible_after: string;
+      created_at: string;
+    }>(
+      `SELECT id, kind, label, detail, visible_after, created_at
+       FROM milestone_events
+       WHERE streamer_id = ? AND visible_after <= ? AND visible_after > ?
+       ORDER BY visible_after ASC
+       LIMIT 20`,
+      [streamer.id, nowIso, sinceIso],
+    );
+
+    return c.json({
+      milestones: rows.map((m) => ({
+        id: m.id,
+        kind: m.kind as MilestoneEvent['kind'],
+        label: m.label,
+        detail: m.detail,
+        visibleAfter: m.visible_after,
+        createdAt: m.created_at,
+        chatMessage: m.detail ? `${m.label} (${m.detail})` : m.label,
+      })),
+      serverTime: nowIso,
+    });
   });
 
   app.post('/api/bot/session/end', async (c) => {
@@ -3034,7 +3009,7 @@ export function createApp(
       handle?: string;
       source?: string;
     } | null;
-    const provider = normalizeAuthProvider(body?.platform);
+    const provider = normalizeStreamPlatform(body?.platform);
     const handleLower = normalizeHandle(body?.handle ?? '');
     if (!provider || handleLower.length < 2) {
       return c.json({ error: 'Valid platform (twitch|youtube|tiktok|kick) and handle required' }, 400);

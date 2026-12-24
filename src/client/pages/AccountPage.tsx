@@ -1,21 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { AuthProvider, AuthSessionInfo } from '../../shared/types.js';
+import type { AuthSessionInfo } from '../../shared/types.js';
 import { api } from '../api.js';
 import { AppFooter } from '../components/AppFooter.js';
-
-const PROVIDERS: ReadonlyArray<{ id: AuthProvider; label: string }> = [
-  { id: 'twitch', label: 'Twitch' },
-  { id: 'youtube', label: 'YouTube' },
-  { id: 'tiktok', label: 'TikTok' },
-  { id: 'kick', label: 'Kick' },
-];
-
-const PROVIDER_LABELS: Record<AuthProvider, string> = {
-  twitch: 'Twitch',
-  youtube: 'YouTube',
-  tiktok: 'TikTok',
-  kick: 'Kick',
-};
 
 interface AccountPageProps {
   auth: AuthSessionInfo | null;
@@ -29,8 +15,6 @@ export function AccountPage({
   onNavigate,
 }: AccountPageProps) {
   const [displayName, setDisplayName] = useState(auth?.user?.displayName ?? '');
-  const [devLinkProvider, setDevLinkProvider] = useState<AuthProvider>('youtube');
-  const [devLinkHandle, setDevLinkHandle] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -38,26 +22,6 @@ export function AccountPage({
   useEffect(() => {
     setDisplayName(auth?.user?.displayName ?? '');
   }, [auth?.user?.displayName]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const linked = params.get('linked') as AuthProvider | null;
-    const err = params.get('error');
-    if (linked || err) {
-      if (linked) {
-        const label = PROVIDER_LABELS[linked] ?? linked;
-        setStatusMsg(`Connected your ${label} account!`);
-      }
-      if (err) {
-        setErrorMsg(err);
-      }
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-  }, []);
-
-  const configuredCount = PROVIDERS.filter(
-    (p) => auth?.configuredProviders[p.id],
-  ).length;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,21 +34,6 @@ export function AccountPage({
       setStatusMsg('Updated account display name.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to update profile');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUnlink = async (provider: AuthProvider, providerUserId: string, handle: string) => {
-    setBusy(true);
-    setStatusMsg('');
-    setErrorMsg('');
-    try {
-      await api.unlinkIdentity(provider, providerUserId);
-      await onRefreshAuth();
-      setStatusMsg(`Disconnected ${PROVIDER_LABELS[provider]} (${handle}).`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to unlink platform');
     } finally {
       setBusy(false);
     }
@@ -126,7 +75,7 @@ export function AccountPage({
             </div>
             <div>
               <h1 className="brand-title">My ChatMap Account</h1>
-              <p className="brand-subtitle">Sign in to connect streaming platforms</p>
+              <p className="brand-subtitle">Discord sign-in for streamers &amp; moderators</p>
             </div>
           </div>
           <div className="nav-actions">
@@ -144,39 +93,27 @@ export function AccountPage({
         </header>
 
         <main className="container" style={{ flex: 1 }}>
-          <section className="card" style={{ display: 'grid', gap: '0.85rem', maxWidth: '640px' }}>
-            <h2 style={{ margin: 0 }}>Sign in to manage your ChatMap account</h2>
+          <section className="card" style={{ display: 'grid', gap: '0.85rem', maxWidth: '580px' }}>
+            <h2 style={{ margin: 0 }}>Sign in with Discord</h2>
             <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              Sign in with Twitch, YouTube, TikTok, or Kick. Once signed in, you can link multiple
-              streaming accounts to one profile so any of them can manage your maps or access
-              moderator queues.
+              Sign in with your Discord account to create your viewer map or manage channels
+              where you&apos;ve been invited as a moderator.
             </p>
 
-            {errorMsg && (
-              <div className="alert alert-error" role="alert">
-                {errorMsg}
+            {auth?.discordAuthConfigured ? (
+              <div>
+                <a
+                  className="btn btn-primary"
+                  href={`/api/auth/discord?returnTo=${encodeURIComponent('/account')}`}
+                >
+                  Sign in with Discord
+                </a>
               </div>
-            )}
-
-            <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-              {PROVIDERS.map((p) =>
-                auth?.configuredProviders[p.id] ? (
-                  <a
-                    key={p.id}
-                    className="btn btn-primary"
-                    href={`/api/auth/${p.id}?returnTo=${encodeURIComponent('/account')}`}
-                  >
-                    Sign in with {p.label}
-                  </a>
-                ) : null,
-              )}
-            </div>
-
-            {configuredCount === 0 && (
+            ) : (
               <p className="hint" style={{ margin: 0 }}>
                 {auth?.devAuthEnabled ? (
                   <>
-                    OAuth credentials are not configured in this local dev environment. Use the{' '}
+                    Discord OAuth is not configured in this local dev environment. Use the{' '}
                     <a
                       href="/"
                       onClick={(e) => {
@@ -186,10 +123,10 @@ export function AccountPage({
                     >
                       Local Dev Sign-In on Home
                     </a>{' '}
-                    to create or switch test accounts.
+                    to test accounts.
                   </>
                 ) : (
-                  'OAuth credentials (Twitch, YouTube, TikTok, or Kick) must be configured on this server to sign in.'
+                  'Discord OAuth credentials must be configured on this server to sign in.'
                 )}
               </p>
             )}
@@ -200,7 +137,6 @@ export function AccountPage({
     );
   }
 
-  const totalIdentities = auth.user.identities.length;
   const ownsMap = auth.accessibleMaps.some((m) => m.role === 'owner');
 
   return (
@@ -215,10 +151,10 @@ export function AccountPage({
             </div>
           )}
           <div>
-            <h1 className="brand-title">My Account — {auth.user.displayName}</h1>
+            <h1 className="brand-title">My Account &mdash; {auth.user.displayName}</h1>
             <p className="brand-subtitle">
-              {totalIdentities} connected {totalIdentities === 1 ? 'platform' : 'platforms'} &middot;{' '}
-              {auth.accessibleMaps.length} {auth.accessibleMaps.length === 1 ? 'map' : 'maps'}
+              Discord: @{auth.user.discordUsername} &middot; {auth.accessibleMaps.length}{' '}
+              {auth.accessibleMaps.length === 1 ? 'map' : 'maps'}
             </p>
           </div>
         </div>
@@ -260,9 +196,10 @@ export function AccountPage({
         <div style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
           <form className="card" style={{ display: 'grid', gap: '0.8rem', alignContent: 'start' }} onSubmit={handleSaveProfile}>
             <div>
-              <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.1rem' }}>Account Profile</h2>
+              <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.1rem' }}>Discord Profile</h2>
               <p className="hint" style={{ margin: 0 }}>
-                Your ChatMap profile stays unified even when you sign in from different platforms.
+                Signed in via Discord as <strong>@{auth.user.discordUsername}</strong>. Viewers
+                never need an account to join your map or use <code>!checkin</code>.
               </p>
             </div>
 
@@ -289,8 +226,7 @@ export function AccountPage({
             <div>
               <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.1rem' }}>Your Streamer &amp; Mod Maps</h2>
               <p className="hint" style={{ margin: 0 }}>
-                Maps you own plus channels where any of your connected platform handles is listed
-                as a moderator.
+                Maps you own plus channels where you have been invited as a moderator.
               </p>
             </div>
 
@@ -370,181 +306,6 @@ export function AccountPage({
             )}
           </section>
         </div>
-
-        <section className="card" style={{ display: 'grid', gap: '0.85rem' }}>
-          <div>
-            <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.1rem' }}>
-              Connected Streaming Platforms
-            </h2>
-            <p className="hint" style={{ margin: 0 }}>
-              Connect Twitch, YouTube, TikTok, or Kick accounts via OAuth. You can sign in using
-              any connected account, link multiple channels, and automatically receive moderator
-              access wherever those handles are trusted.
-            </p>
-          </div>
-
-          <div style={{ display: 'grid', gap: '0.65rem' }}>
-            {PROVIDERS.map(({ id, label }) => {
-              const linkedList = auth.user!.identities.filter((item) => item.provider === id);
-              const configured = auth.configuredProviders[id];
-              return (
-                <div
-                  key={id}
-                  style={{
-                    display: 'grid',
-                    gap: '0.5rem',
-                    padding: '0.75rem',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '0.55rem',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '0.5rem',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <strong>{label}</strong>
-                      {linkedList.length === 0 ? (
-                        <span className="hint" style={{ display: 'inline' }}>
-                          Not connected
-                        </span>
-                      ) : (
-                        <span className="badge badge-success">
-                          {linkedList.length} connected
-                        </span>
-                      )}
-                    </div>
-
-                    <div>
-                      {configured ? (
-                        <a
-                          className="btn btn-sm btn-primary"
-                          href={`/api/auth/${id}?action=link&returnTo=${encodeURIComponent('/account')}`}
-                        >
-                          {linkedList.length > 0 ? `+ Connect Another ${label}` : `Connect ${label}`}
-                        </a>
-                      ) : (
-                        <span className="hint" style={{ display: 'inline' }}>
-                          OAuth not configured on server
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {linkedList.length > 0 && (
-                    <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'grid', gap: '0.35rem' }}>
-                      {linkedList.map((acct) => (
-                        <li
-                          key={`${acct.provider}:${acct.providerUserId}`}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <span>
-                            <strong>@{acct.handle}</strong>
-                            {acct.displayName && acct.displayName.toLowerCase() !== acct.handle.toLowerCase() && (
-                              <span className="hint" style={{ display: 'inline', marginLeft: '0.4rem' }}>
-                                ({acct.displayName})
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            disabled={busy || totalIdentities <= 1}
-                            title={
-                              totalIdentities <= 1
-                                ? 'Keep at least one connected platform to sign in'
-                                : undefined
-                            }
-                            onClick={() => handleUnlink(id, acct.providerUserId, acct.handle)}
-                          >
-                            Disconnect
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {auth.devAuthEnabled && (
-            <div
-              style={{
-                borderTop: '1px solid var(--border-color)',
-                paddingTop: '0.85rem',
-                display: 'grid',
-                gap: '0.55rem',
-              }}
-            >
-              <div>
-                <strong style={{ fontSize: '0.92rem' }}>
-                  Local Dev Only &mdash; Simulate Linking a Platform
-                </strong>
-                <p className="hint" style={{ margin: '0.15rem 0 0' }}>
-                  Available because <code>DEV_AUTH=true</code>. In production, platforms are
-                  connected strictly via OAuth buttons above without manual platform selection.
-                </p>
-              </div>
-
-              <form
-                style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!devLinkHandle.trim()) return;
-                  setBusy(true);
-                  setStatusMsg('');
-                  setErrorMsg('');
-                  try {
-                    await api.devLink(devLinkProvider, devLinkHandle.trim());
-                    setDevLinkHandle('');
-                    await onRefreshAuth();
-                    setStatusMsg(`Linked ${PROVIDER_LABELS[devLinkProvider]} test handle.`);
-                  } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : 'Failed to link handle');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <select
-                  className="select"
-                  style={{ width: '130px' }}
-                  aria-label="Local dev platform"
-                  value={devLinkProvider}
-                  onChange={(e) => setDevLinkProvider(e.target.value as AuthProvider)}
-                >
-                  <option value="twitch">Twitch</option>
-                  <option value="youtube">YouTube</option>
-                  <option value="tiktok">TikTok</option>
-                  <option value="kick">Kick</option>
-                </select>
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: '160px', maxWidth: '280px' }}
-                  placeholder="test_channel_handle"
-                  aria-label="Local dev handle"
-                  value={devLinkHandle}
-                  onChange={(e) => setDevLinkHandle(e.target.value)}
-                />
-                <button type="submit" className="btn btn-sm" disabled={busy}>
-                  Dev Link
-                </button>
-              </form>
-            </div>
-          )}
-        </section>
       </main>
       <AppFooter onNavigate={onNavigate} />
     </div>

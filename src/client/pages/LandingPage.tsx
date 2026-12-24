@@ -1,14 +1,7 @@
 import { useState } from 'react';
-import type { AuthProvider, AuthSessionInfo } from '../../shared/types.js';
+import type { AuthSessionInfo } from '../../shared/types.js';
 import { api } from '../api.js';
 import { AppFooter } from '../components/AppFooter.js';
-
-const PROVIDER_LABELS: Record<AuthProvider, string> = {
-  twitch: 'Twitch',
-  youtube: 'YouTube',
-  tiktok: 'TikTok',
-  kick: 'Kick',
-};
 
 interface LandingPageProps {
   auth: AuthSessionInfo | null;
@@ -22,19 +15,14 @@ export function LandingPage({
   onNavigate,
 }: LandingPageProps) {
   const [devLoginName, setDevLoginName] = useState('cozy_stream');
-  const [devProvider, setDevProvider] = useState<AuthProvider>('twitch');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const handleDevLogin = async (
-    login: string,
-    provider: AuthProvider = 'twitch',
-    displayName?: string,
-  ) => {
+  const handleDevLogin = async (username: string, displayName?: string) => {
     setBusy(true);
     setError('');
     try {
-      await api.devLogin(login, provider, displayName);
+      await api.devLogin(username, displayName);
       await onRefreshAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
@@ -70,12 +58,9 @@ export function LandingPage({
         <div className="nav-actions">
           {auth?.authenticated && auth.user && (
             <>
-              <span className="stat-pill">Signed in as {auth.user.displayName}</span>
-              {auth.user.identities.map((id) => (
-                <span key={`${id.provider}:${id.providerUserId}`} className="badge">
-                  {PROVIDER_LABELS[id.provider]}: {id.handle}
-                </span>
-              ))}
+              <span className="stat-pill">
+                @{auth.user.discordUsername} ({auth.user.displayName})
+              </span>
               <a
                 className="btn btn-sm btn-primary"
                 href="/account"
@@ -98,34 +83,20 @@ export function LandingPage({
         <section className="card" style={{ display: 'grid', gap: '1rem' }}>
           <div>
             <h2 style={{ margin: '0 0 0.4rem' }}>
-              See where chat tunes in from — on stream and on your wall map
+              See where chat tunes in from &mdash; on stream and on your community map
             </h2>
             <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              Viewers from Twitch, YouTube, TikTok, and Kick submit their city, county, state, or
-              country. Mods approve pins in one click, your flat SVG map updates in OBS, and
-              streamers can link multiple streaming accounts to one shared map.
+              Viewers from Twitch, Kick, YouTube, and TikTok register once privately (or
+              anonymously) and check in via <code>!checkin</code> or 1-tap web check-in. Streamers
+              and mods sign in with Discord to customize colors, open stream check-ins, and approve
+              optional public names.
             </p>
           </div>
 
           <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            {auth?.configuredProviders.twitch && (
-              <a className="btn btn-primary" href="/api/auth/twitch">
-                Sign in with Twitch
-              </a>
-            )}
-            {auth?.configuredProviders.youtube && (
-              <a className="btn btn-primary" href="/api/auth/youtube">
-                Sign in with YouTube
-              </a>
-            )}
-            {auth?.configuredProviders.tiktok && (
-              <a className="btn btn-primary" href="/api/auth/tiktok">
-                Sign in with TikTok
-              </a>
-            )}
-            {auth?.configuredProviders.kick && (
-              <a className="btn btn-primary" href="/api/auth/kick">
-                Sign in with Kick
+            {auth?.discordAuthConfigured && (
+              <a className="btn btn-primary" href="/api/auth/discord">
+                Sign in with Discord
               </a>
             )}
             {auth?.authenticated && (
@@ -137,7 +108,7 @@ export function LandingPage({
                   onNavigate('/account');
                 }}
               >
-                Manage Connected Platforms
+                My Account &amp; Maps
               </a>
             )}
             <a
@@ -150,16 +121,22 @@ export function LandingPage({
             >
               View Demo Map (if seeded)
             </a>
+            <a
+              className="btn"
+              href="/m/cozy_stream/join"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/m/cozy_stream/join');
+              }}
+            >
+              Demo Signup Page (/join)
+            </a>
           </div>
           {!auth?.authenticated &&
             !auth?.devAuthEnabled &&
-            !auth?.configuredProviders.twitch &&
-            !auth?.configuredProviders.youtube &&
-            !auth?.configuredProviders.tiktok &&
-            !auth?.configuredProviders.kick && (
+            !auth?.discordAuthConfigured && (
               <p className="hint" style={{ margin: 0 }}>
-                Sign in requires OAuth credentials (Twitch, YouTube, TikTok, or Kick) configured on
-                the server.
+                Sign in requires Discord OAuth credentials configured on the server.
               </p>
             )}
         </section>
@@ -218,19 +195,8 @@ export function LandingPage({
             <div>
               <h2 style={{ margin: '0 0 0.25rem' }}>Local Dev Sign-In</h2>
               <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-                <code>DEV_AUTH=true</code> is enabled for local testing. Manual platform selection
-                here is for dev only&mdash;in production, users sign in strictly via OAuth and
-                connect additional platforms on their{' '}
-                <a
-                  href="/account"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/account');
-                  }}
-                >
-                  Account
-                </a>{' '}
-                page.
+                <code>DEV_AUTH=true</code> is enabled for local testing. In production, streamers
+                and mods sign in strictly via Discord OAuth.
               </p>
             </div>
 
@@ -244,41 +210,32 @@ export function LandingPage({
               {(auth.devUsers && auth.devUsers.length > 0
                 ? auth.devUsers
                 : [
-                    { provider: 'twitch' as const, handle: 'cozy_stream', displayName: 'CozyStreamer', slug: 'cozy_stream' },
-                    { provider: 'twitch' as const, handle: 'other_streamer', displayName: 'ArcadeStreamer', slug: 'other_streamer' },
+                    { username: 'cozy_stream', displayName: 'CozyStreamer', slug: 'cozy_stream' },
+                    { username: 'other_streamer', displayName: 'ArcadeStreamer', slug: 'other_streamer' },
                   ]
               ).map((u) => {
-                const isCurrent =
-                  auth.user?.identities.some(
-                    (id) => id.provider === u.provider && id.handle === u.handle,
-                  ) ?? false;
+                const isCurrent = auth.user?.discordUsername === u.username;
                 return (
                   <button
-                    key={`${u.provider}:${u.handle}`}
+                    key={u.slug}
                     type="button"
                     className={`btn${isCurrent ? ' btn-primary' : ''}`}
                     disabled={busy}
-                    onClick={() => handleDevLogin(u.handle, u.provider, u.displayName)}
+                    onClick={() => handleDevLogin(u.username, u.displayName)}
                   >
-                    {isCurrent
-                      ? `Active: ${u.handle} (${PROVIDER_LABELS[u.provider]})`
-                      : `Switch to ${u.handle} (${PROVIDER_LABELS[u.provider]})`}
+                    {isCurrent ? `Active: @${u.username}` : `Switch to @${u.username}`}
                   </button>
                 );
               })}
               <button
                 type="button"
-                className={`btn${
-                  auth.user?.identities.some((id) => id.handle === 'cozy_mod')
-                    ? ' btn-primary'
-                    : ''
-                }`}
+                className={`btn${auth.user?.discordUsername === 'cozy_mod' ? ' btn-primary' : ''}`}
                 disabled={busy}
-                onClick={() => handleDevLogin('cozy_mod', 'twitch', 'CozyMod')}
+                onClick={() => handleDevLogin('cozy_mod', 'CozyMod')}
               >
-                {auth.user?.identities.some((id) => id.handle === 'cozy_mod')
-                  ? 'Active: cozy_mod (Moderator)'
-                  : 'Switch to cozy_mod (Moderator)'}
+                {auth.user?.discordUsername === 'cozy_mod'
+                  ? 'Active: @cozy_mod (Moderator)'
+                  : 'Switch to @cozy_mod (Moderator)'}
               </button>
             </div>
 
@@ -286,26 +243,11 @@ export function LandingPage({
               style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}
               onSubmit={(e) => {
                 e.preventDefault();
-                handleDevLogin(devLoginName, devProvider);
+                handleDevLogin(devLoginName);
               }}
             >
-              <label htmlFor="custom-dev-provider" className="visually-hidden">
-                Platform
-              </label>
-              <select
-                id="custom-dev-provider"
-                className="select"
-                style={{ width: '130px' }}
-                value={devProvider}
-                onChange={(e) => setDevProvider(e.target.value as AuthProvider)}
-              >
-                <option value="twitch">Twitch</option>
-                <option value="youtube">YouTube</option>
-                <option value="tiktok">TikTok</option>
-                <option value="kick">Kick</option>
-              </select>
               <label htmlFor="custom-dev-login" className="visually-hidden">
-                Custom dev handle
+                Custom dev Discord username
               </label>
               <input
                 id="custom-dev-login"
@@ -313,7 +255,7 @@ export function LandingPage({
                 style={{ maxWidth: '240px' }}
                 value={devLoginName}
                 onChange={(e) => setDevLoginName(e.target.value)}
-                placeholder="channel_handle"
+                placeholder="discord_username"
               />
               <button type="submit" className="btn" disabled={busy}>
                 Create / Sign In
@@ -326,22 +268,22 @@ export function LandingPage({
           <div>
             <strong>1. Flat Colorizable Vector Map</strong>
             <p className="hint">
-              Customize ocean, land, borders, state heat-shading, and pin color tiers to match
-              your stream branding or physical wall map.
+              Customize ocean, land, borders, state heat-shading, and pin colors (or shaded-only)
+              with horizontal 16:9 and vertical 9:16 OBS overlays.
             </p>
           </div>
           <div>
-            <strong>2. Multi-Platform Auth &amp; Safe Queue</strong>
+            <strong>2. Discord Auth &amp; 1-Click Mod Invites</strong>
             <p className="hint">
-              Sign in with Twitch, YouTube, TikTok, or Kick and link multiple platforms to one
-              map. Mods approve incoming pins before they appear on stream.
+              Streamers and moderators sign in with Discord and share 1-click moderator invite
+              links. Viewers never need an account or login.
             </p>
           </div>
           <div>
-            <strong>3. Optional Physical Wall-Map Checklist</strong>
+            <strong>3. Cross-Platform Chat Check-Ins</strong>
             <p className="hint">
-              Enable in Settings if you also pin viewers onto a corkboard behind you—grouped by
-              Country &rarr; State &rarr; City with CSV export.
+              Viewers link Twitch, Kick, YouTube, and TikTok handles privately once so{' '}
+              <code>!checkin</code> counts them once per broadcast across all streams.
             </p>
           </div>
         </section>

@@ -1,11 +1,11 @@
 import type {
   AdminAnalyticsPayload,
   AdminOverviewPayload,
-  AuthProvider,
   AuthSessionInfo,
   CustomDomainInfo,
   LocationPrecision,
   MapDataMode,
+  ModInvitePreview,
   PhysicalPinRow,
   PlaceRecord,
   PublicMapPayload,
@@ -36,33 +36,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getTenant: () => requestJson<TenantResolution>('/api/tenant'),
   getMe: () => requestJson<AuthSessionInfo>('/api/auth/me'),
-  devLogin: (
-    login: string,
-    provider: AuthProvider = 'twitch',
-    displayName?: string,
-  ) =>
-    requestJson<{ ok: boolean; provider: AuthProvider; handle: string }>(
-      '/api/auth/dev-login',
-      {
-        method: 'POST',
-        body: JSON.stringify({ login, provider, displayName }),
-      },
-    ),
-  devLink: (provider: AuthProvider, handle: string, displayName?: string) =>
-    requestJson<{ ok: boolean; provider: AuthProvider; handle: string }>(
-      '/api/auth/dev-link',
-      {
-        method: 'POST',
-        body: JSON.stringify({ provider, handle, displayName }),
-      },
-    ),
-  unlinkIdentity: (provider: AuthProvider, providerUserId?: string) =>
-    requestJson<{ ok: boolean }>(
-      `/api/auth/identities/${encodeURIComponent(provider)}${
-        providerUserId ? `?providerUserId=${encodeURIComponent(providerUserId)}` : ''
-      }`,
-      { method: 'DELETE' },
-    ),
+  devLogin: (username: string, displayName?: string) =>
+    requestJson<{ ok: boolean; username: string }>('/api/auth/dev-login', {
+      method: 'POST',
+      body: JSON.stringify({ username, displayName }),
+    }),
   updateAccount: (displayName: string) =>
     requestJson<{ ok: boolean; displayName: string }>('/api/account', {
       method: 'PATCH',
@@ -72,6 +50,15 @@ export const api = {
     requestJson<{ ok: boolean; slug: string }>('/api/account/map', {
       method: 'POST',
     }),
+  getModInvite: (token: string) =>
+    requestJson<ModInvitePreview>(
+      `/api/invites/${encodeURIComponent(token)}`,
+    ),
+  acceptModInvite: (token: string) =>
+    requestJson<{ ok: boolean; slug: string; role: 'owner' | 'moderator' }>(
+      `/api/invites/${encodeURIComponent(token)}/accept`,
+      { method: 'POST' },
+    ),
   logout: () => requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   geocode: (q: string, precision: LocationPrecision = 'city') =>
@@ -272,17 +259,27 @@ export const api = {
       { method: 'DELETE' },
     ),
 
-  addModerator: (slug: string, provider: AuthProvider, handle: string) =>
-    requestJson<{ ok: boolean; provider: AuthProvider; handle: string }>(
+  addModerator: (slug: string, discordUsername: string) =>
+    requestJson<{ ok: boolean; discordUsername: string }>(
       `/api/admin/${encodeURIComponent(slug)}/moderators`,
-      { method: 'POST', body: JSON.stringify({ provider, handle }) },
+      { method: 'POST', body: JSON.stringify({ discordUsername }) },
     ),
 
-  removeModerator: (slug: string, provider: AuthProvider, handle: string) =>
+  removeModerator: (slug: string, discordUsername: string) =>
     requestJson<{ ok: boolean }>(
-      `/api/admin/${encodeURIComponent(slug)}/moderators/${encodeURIComponent(provider)}/${encodeURIComponent(handle)}`,
+      `/api/admin/${encodeURIComponent(slug)}/moderators/${encodeURIComponent(discordUsername)}`,
       { method: 'DELETE' },
     ),
+
+  createModInvite: (slug: string) =>
+    requestJson<{
+      ok: boolean;
+      token: string;
+      inviteUrl: string;
+      expiresAt: string;
+    }>(`/api/admin/${encodeURIComponent(slug)}/mod-invites`, {
+      method: 'POST',
+    }),
 
   setCustomDomain: (slug: string, domain: string) =>
     requestJson<CustomDomainInfo>(

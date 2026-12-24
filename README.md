@@ -16,8 +16,8 @@ Viewers register once on your site with **per-viewer privacy tiers** (**Anonymou
 - **All-Time Community vs. Today's Stream Modes:** View and stream both the cumulative community map and active broadcast check-ins (`?mode=all` or `?mode=live`), backed by **Stream Analytics** (returning viewers, monthly growth, platform & visibility breakdowns, most diverse broadcast).
 - **TownCrier / Streamer.bot / TikFinity Bot API:** Per-streamer Bot API keys power `POST /api/bot/checkin` (`!checkin` + opt-in auto-chat check-in without ever revealing location in chat), `POST /api/bot/session/start` & `/end`, and `GET /api/bot/stats`.
 - **Horizontal & Vertical Flat SVG Overlays + Delayed Milestones:** Zero WebGL/GPU overhead in OBS with `16:9` horizontal and `9:16` vertical (`?layout=vertical`) layouts, transparent ocean support, and privacy-delayed (`30s` default) **New Country / State Unlocked** celebration popups.
-- **Configurable Precision Cap:** Streamers can cap viewer location detail (default **Country + State/Region**, or allow County / City) and optionally enable the **Physical Wall-Map Pin Checklist** (Country → State → City + CSV export).
-- **Multi-Platform OAuth & User Account Page:** Streamers and moderators sign in via OAuth (**Twitch**, **YouTube (Google)**, **TikTok**, or **Kick** with OAuth 2.1 + PKCE) and manage their display name, connected streaming accounts, and maps from `/account`.
+- **Configurable Precision Cap & Shaded-Only Toggle:** Streamers can cap viewer location detail (allow up to **City** or cap to **Country + State/Region**), toggle **Show Numbered Pins** (`?pins=0` for shaded regions only), and optionally enable the **Physical Wall-Map Pin Checklist** (Country → State → City + CSV export).
+- **Discord Admin Auth & 1-Click Mod Invites:** Streamers and moderators sign in with **Discord** OAuth2 (PKCE) and can add trusted mods by Discord username or send a 7-day 1-click **Mod Invite Link** (`/invite/<token>`). Viewers never need any account or login.
 - **Custom Domains & Dual Deployment:** Streamer domains (`/`, `/join`, `/overlay`) via Cloudflare for SaaS or reverse proxy (with `/admin` and `/account` redirecting cleanly to the primary domain for OAuth), running on **Cloudflare Workers + D1** OR **Node.js 22+ / Docker / Podman**.
 
 ---
@@ -63,23 +63,13 @@ npm run build
    npx wrangler d1 create chatmap
    npx wrangler d1 migrations apply chatmap --remote
    ```
-2. Configure whichever OAuth login providers you want to enable:
-   - **Twitch:** `https://dev.twitch.tv/console/apps` → redirect URI `https://<your-domain>/api/auth/twitch/callback`
-   - **YouTube (Google):** Google Cloud Console OAuth 2.0 Client → redirect URI `https://<your-domain>/api/auth/youtube/callback`
-   - **TikTok:** TikTok Developer Portal (Login Kit) → redirect URI `https://<your-domain>/api/auth/tiktok/callback`
-   - **Kick:** Kick Developer App (`user:read` scope, OAuth 2.1 + PKCE) → redirect URI `https://<your-domain>/api/auth/kick/callback`
-3. Add Worker secrets for `SESSION_SECRET` and your enabled OAuth providers:
+2. Create a **Discord OAuth2 Application** (`https://discord.com/developers/applications`):
+   - Add redirect URI: `https://<your-domain>/api/auth/discord/callback`
+3. Add Worker secrets for `SESSION_SECRET` and Discord OAuth:
    ```sh
    npx wrangler secret put SESSION_SECRET
-   npx wrangler secret put TWITCH_CLIENT_ID
-   npx wrangler secret put TWITCH_CLIENT_SECRET
-   # Optional:
-   npx wrangler secret put YOUTUBE_CLIENT_ID
-   npx wrangler secret put YOUTUBE_CLIENT_SECRET
-   npx wrangler secret put TIKTOK_CLIENT_KEY
-   npx wrangler secret put TIKTOK_CLIENT_SECRET
-   npx wrangler secret put KICK_CLIENT_ID
-   npx wrangler secret put KICK_CLIENT_SECRET
+   npx wrangler secret put DISCORD_CLIENT_ID
+   npx wrangler secret put DISCORD_CLIENT_SECRET
    ```
 4. *(Optional)* Enable **Cloudflare for SaaS (Custom Hostnames)** (100 free custom domains) in your Cloudflare zone:
    - Create a proxied `AAAA` DNS record `fallback` pointing to `100::` and set it as your **Fallback Origin** under **SSL/TLS → Custom Hostnames**.
@@ -97,7 +87,7 @@ npm run build
 
 ```sh
 cp .env.example .env
-# Edit .env: set DEV_AUTH=false, SESSION_SECRET, TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, APP_BASE_URL
+# Edit .env: set DEV_AUTH=false, SESSION_SECRET, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, APP_BASE_URL
 docker compose up -d --build
 ```
 
@@ -110,8 +100,8 @@ Data persists in `./data/chatmap.db`.
 Template files live in [`deploy/gcp-cyborger/`](deploy/gcp-cyborger/):
 1. On the VM, create Podman secrets once:
    ```sh
-   printf '%s' 'YOUR_TWITCH_CLIENT_ID' | podman secret create chatmap_twitch_client_id -
-   printf '%s' 'YOUR_TWITCH_CLIENT_SECRET' | podman secret create chatmap_twitch_client_secret -
+   printf '%s' 'YOUR_DISCORD_CLIENT_ID' | podman secret create chatmap_discord_client_id -
+   printf '%s' 'YOUR_DISCORD_CLIENT_SECRET' | podman secret create chatmap_discord_client_secret -
    openssl rand -hex 32 | tr -d '\n' | podman secret create chatmap_session_secret -
    ```
 2. Point your reverse proxy (e.g. Caddy/Nginx) for `chatmap.mrpoundsign.com` (and any custom domains) to `127.0.0.1:8104`.
@@ -119,3 +109,9 @@ Template files live in [`deploy/gcp-cyborger/`](deploy/gcp-cyborger/):
    ```powershell
    .\deploy\gcp-cyborger\deploy.ps1
    ```
+
+---
+
+## Integrations
+
+- **TownCrier WASM Plugin:** [`integrations/towncrier-plugin/`](integrations/towncrier-plugin/README.md) — WASI WebAssembly plugin (`towncrier-chatmap.wasm`) supporting passive auto-check-ins across Twitch, YouTube, Kick, and TikTok Live, `!checkin` / `!map` commands, TTS + chat milestone announcements, OS-keyring Bot API key storage, and TownCrier Bot Actions/Triggers.

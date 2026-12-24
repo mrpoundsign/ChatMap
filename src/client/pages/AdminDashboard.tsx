@@ -4,7 +4,6 @@ import { MAP_PRESETS } from '../../shared/themes.js';
 import type {
   AdminAnalyticsPayload,
   AdminOverviewPayload,
-  AuthProvider,
   AuthSessionInfo,
   LocationPrecision,
   MapDataMode,
@@ -36,13 +35,6 @@ interface AdminDashboardProps {
 }
 
 type AdminTab = 'queue' | 'analytics' | 'physical' | 'customizer' | 'settings';
-
-const PROVIDER_LABELS: Record<AuthProvider, string> = {
-  twitch: 'Twitch',
-  youtube: 'YouTube',
-  tiktok: 'TikTok',
-  kick: 'Kick',
-};
 
 export function AdminDashboard({
   slug,
@@ -84,7 +76,7 @@ export function AdminDashboard({
   const [maxPrecision, setMaxPrecision] = useState<LocationPrecision>('state');
   const [milestoneDelaySeconds, setMilestoneDelaySeconds] = useState(30);
   const [revealedBotKey, setRevealedBotKey] = useState('');
-  const [modProvider, setModProvider] = useState<AuthProvider>('twitch');
+  const [modInviteUrl, setModInviteUrl] = useState('');
   const [modInput, setModInput] = useState('');
   const [domainInput, setDomainInput] = useState('');
   const [obsTransparent, setObsTransparent] = useState(false);
@@ -245,36 +237,12 @@ export function AdminDashboard({
             {error}
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            {auth?.configuredProviders.twitch && (
+            {auth?.discordAuthConfigured && (
               <a
                 className="btn btn-primary"
-                href={`/api/auth/twitch?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
+                href={`/api/auth/discord?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
               >
-                Sign in with Twitch
-              </a>
-            )}
-            {auth?.configuredProviders.youtube && (
-              <a
-                className="btn btn-primary"
-                href={`/api/auth/youtube?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
-              >
-                Sign in with YouTube
-              </a>
-            )}
-            {auth?.configuredProviders.tiktok && (
-              <a
-                className="btn btn-primary"
-                href={`/api/auth/tiktok?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
-              >
-                Sign in with TikTok
-              </a>
-            )}
-            {auth?.configuredProviders.kick && (
-              <a
-                className="btn btn-primary"
-                href={`/api/auth/kick?returnTo=${encodeURIComponent(`${basePath}/admin`)}`}
-              >
-                Sign in with Kick
+                Sign in with Discord
               </a>
             )}
             <a
@@ -1090,6 +1058,21 @@ export function AdminDashboard({
                 </label>
 
                 <label className="color-row">
+                  <span>Show Numbered Pins</span>
+                  <input
+                    type="checkbox"
+                    checked={draftTheme.showPins !== false}
+                    onChange={(e) =>
+                      setDraftTheme({
+                        ...draftTheme,
+                        presetId: 'custom',
+                        showPins: e.target.checked,
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="color-row">
                   <span>Collapse Region Pins When Zoomed Out</span>
                   <input
                     type="checkbox"
@@ -1656,50 +1639,56 @@ export function AdminDashboard({
               </div>
 
               <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
-                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Connected Streaming Platforms</h2>
-                <p className="hint" style={{ margin: 0 }}>
-                  Connect multiple streaming accounts (Twitch, YouTube, TikTok, Kick) on your
-                  User Account page so you can sign in with any of them to manage this map.
-                </p>
-
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                  {overview.linkedIdentities.map((id) => (
-                    <span
-                      key={`${id.provider}:${id.providerUserId}`}
-                      className="badge badge-success"
-                    >
-                      {PROVIDER_LABELS[id.provider]}: @{id.handle}
-                    </span>
-                  ))}
-                </div>
-
-                <div>
-                  <a
-                    className="btn btn-sm btn-primary"
-                    href="/account"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onNavigate('/account');
-                    }}
-                  >
-                    Manage Connected Platforms
-                  </a>
-                </div>
-              </div>
-
-              <div className="card" style={{ display: 'grid', gap: '0.7rem' }}>
                 <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Channel Moderators</h2>
                 <p className="hint" style={{ margin: 0 }}>
-                  Mods from Twitch, YouTube, TikTok, or Kick can sign in with their linked platform
-                  to approve pins and manage the checklist.
+                  Send a 1-click invite link in Discord, or add a trusted moderator by their Discord
+                  username so they can sign in with Discord and manage the queue or stream sessions.
                 </p>
+
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={async () => {
+                      try {
+                        const res = await api.createModInvite(slug);
+                        setModInviteUrl(res.inviteUrl);
+                        notify('Created 7-day moderator invite link!');
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Failed to create invite');
+                      }
+                    }}
+                  >
+                    Create 1-Click Mod Invite Link
+                  </button>
+                </div>
+
+                {modInviteUrl && (
+                  <div className="alert alert-success" style={{ display: 'grid', gap: '0.4rem' }}>
+                    <strong>Send this single-use invite link to your moderator (valid 7 days):</strong>
+                    <div style={{ display: 'flex', gap: '0.4rem' }}>
+                      <input type="text" readOnly className="input" value={modInviteUrl} />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(modInviteUrl);
+                          notify('Copied moderator invite link!');
+                        }}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <form
                   style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (!modInput.trim()) return;
                     try {
-                      await api.addModerator(slug, modProvider, modInput);
+                      await api.addModerator(slug, modInput);
                       setModInput('');
                       notify('Moderator added.');
                       await loadAll();
@@ -1708,28 +1697,16 @@ export function AdminDashboard({
                     }
                   }}
                 >
-                  <select
-                    className="select"
-                    style={{ width: '120px' }}
-                    aria-label="Moderator platform"
-                    value={modProvider}
-                    onChange={(e) => setModProvider(e.target.value as AuthProvider)}
-                  >
-                    <option value="twitch">Twitch</option>
-                    <option value="youtube">YouTube</option>
-                    <option value="tiktok">TikTok</option>
-                    <option value="kick">Kick</option>
-                  </select>
                   <input
                     className="input"
-                    style={{ flex: 1, minWidth: '150px' }}
-                    placeholder="channel_handle"
-                    aria-label="Moderator username or handle"
+                    style={{ flex: 1, minWidth: '180px' }}
+                    placeholder="discord_username"
+                    aria-label="Moderator Discord username"
                     value={modInput}
                     onChange={(e) => setModInput(e.target.value)}
                   />
-                  <button type="submit" className="btn btn-primary btn-sm">
-                    Add Mod
+                  <button type="submit" className="btn btn-sm">
+                    Add Discord Mod
                   </button>
                 </form>
 
@@ -1739,17 +1716,17 @@ export function AdminDashboard({
                   <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'grid', gap: '0.35rem' }}>
                     {overview.moderators.map((m) => (
                       <li
-                        key={`${m.provider}:${m.handle}`}
+                        key={m.discordUsername}
                         style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                       >
                         <span>
-                          <span className="badge">{m.provider}</span> {m.handle}
+                          <span className="badge">Discord</span> @{m.discordUsername}
                         </span>
                         <button
                           type="button"
                           className="btn btn-sm btn-danger"
                           onClick={async () => {
-                            await api.removeModerator(slug, m.provider, m.handle);
+                            await api.removeModerator(slug, m.discordUsername);
                             notify('Moderator removed.');
                             await loadAll();
                           }}

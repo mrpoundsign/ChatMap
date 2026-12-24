@@ -19,6 +19,7 @@ export function OverlayPage({ slug }: OverlayPageProps) {
   const mode: MapDataMode = params.get('mode') === 'live' ? 'live' : 'all';
   const verticalLayout = params.get('layout') === 'vertical';
   const showMilestones = params.get('milestones') !== '0';
+  const pinsParam = params.get('pins');
   const forceTransparent = params.get('transparent') === '1';
   const hideHud = params.get('hud') === '0';
   const pollSeconds = Math.max(4, Math.min(60, Number(params.get('poll')) || 10));
@@ -102,9 +103,11 @@ export function OverlayPage({ slug }: OverlayPageProps) {
     return null;
   }
 
-  const theme = forceTransparent
-    ? { ...data.theme, transparentOcean: true }
-    : data.theme;
+  const theme = {
+    ...data.theme,
+    ...(forceTransparent ? { transparentOcean: true } : {}),
+    ...(pinsParam === '0' ? { showPins: false } : pinsParam === '1' ? { showPins: true } : {}),
+  };
 
   const topRegions = data.places.slice(0, 5);
 

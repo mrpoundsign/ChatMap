@@ -22,6 +22,7 @@ export const MAP_PRESETS: Record<
       pinStyle: 'pushpin',
       defaultView: 'world',
       clusterPins: true,
+      showPins: true,
       tiers: [
         { minCount: 1, label: '1 viewer', color: '#38bdf8' },
         { minCount: 2, label: '2–4 viewers', color: '#34d399' },
@@ -48,6 +49,7 @@ export const MAP_PRESETS: Record<
       pinStyle: 'pushpin',
       defaultView: 'world',
       clusterPins: true,
+      showPins: true,
       tiers: [
         { minCount: 1, label: '1 viewer (Blue)', color: '#2563eb' },
         { minCount: 2, label: '2–4 viewers (Green)', color: '#16a34a' },
@@ -74,6 +76,7 @@ export const MAP_PRESETS: Record<
       pinStyle: 'badge',
       defaultView: 'world',
       clusterPins: true,
+      showPins: true,
       tiers: [
         { minCount: 1, label: '1 viewer', color: '#60a5fa' },
         { minCount: 2, label: '2–4 viewers', color: '#a78bfa' },
@@ -100,6 +103,7 @@ export const MAP_PRESETS: Record<
       pinStyle: 'dot',
       defaultView: 'world',
       clusterPins: true,
+      showPins: true,
       tiers: [
         { minCount: 1, label: '1 viewer', color: '#c084fc' },
         { minCount: 2, label: '2–4 viewers', color: '#22d3ee' },
@@ -126,6 +130,7 @@ export const MAP_PRESETS: Record<
       pinStyle: 'pushpin',
       defaultView: 'world',
       clusterPins: true,
+      showPins: true,
       tiers: [
         { minCount: 1, label: '1 viewer', color: '#38bdf8' },
         { minCount: 2, label: '2–4 viewers', color: '#22c55e' },
@@ -232,6 +237,7 @@ export function sanitizeTheme(raw: unknown): MapTheme {
     pinStyle,
     defaultView,
     clusterPins: typeof input.clusterPins === 'boolean' ? input.clusterPins : true,
+    showPins: typeof input.showPins === 'boolean' ? input.showPins : true,
     tiers: tiers.slice(0, 8),
   };
 }

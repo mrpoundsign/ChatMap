@@ -48,16 +48,10 @@ async function main() {
     const userId = `seed-user-${targetSlug}`;
     const id = `seed-streamer-${targetSlug}`;
     await db.run(
-      `INSERT INTO users (id, display_name, avatar_url, created_at, updated_at)
-       VALUES (?, ?, '', ?, ?)
+      `INSERT INTO users (id, discord_id, discord_username, display_name, avatar_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '', ?, ?)
        ON CONFLICT(id) DO NOTHING`,
-      [userId, targetSlug, now, now],
-    );
-    await db.run(
-      `INSERT INTO user_identities (provider, provider_user_id, user_id, handle, display_name, avatar_url, linked_at)
-       VALUES ('twitch', ?, ?, ?, ?, '', ?)
-       ON CONFLICT(provider, provider_user_id) DO NOTHING`,
-      [`dev-twitch-${targetSlug}`, userId, targetSlug, targetSlug, now],
+      [userId, `dev-discord-${targetSlug}`, targetSlug, targetSlug, now, now],
     );
     await db.run(
       `INSERT INTO streamers (
